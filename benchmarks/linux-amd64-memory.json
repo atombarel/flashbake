@@ -1,0 +1,2241 @@
+{
+  "environment": {
+    "date": "2026-12-19T17:12:09Z",
+    "kernel": "7.0.14-25-pve",
+    "arch": "x86_64",
+    "rivet_binary": "sha256:02c7c24f5fbfe6ae05452f81cb4c528f0bd037480c603b8da21402f5badf6d08",
+    "script_sha256": "sha256:b4c11be2fc67222af06a073c92be5233f020926cc801f9b03e887d0e3e35cd28",
+    "helpers_sha256": "sha256:3a66cef1af66185357fcb496977629f3276979551f1700ab3d3eeba27c4451fe",
+    "samples": 20,
+    "uid": 1000,
+    "exporter": "type=oci,compression=gzip",
+    "duration": "spawn to exit, including export; offline unpack measured separately",
+    "timings_enabled": true
+  },
+  "cases": {
+    "copy": {
+      "base": "alpine:3.22",
+      "dockerfile": "FROM alpine:3.22\nCOPY message /message\nCMD [\"cat\", \"/message\"]\n",
+      "policies": {
+        "64_mib": {
+          "build_ms": [
+            19.678,
+            19.572,
+            19.655,
+            19.416,
+            19.787,
+            19.572,
+            19.368,
+            19.421,
+            19.439,
+            19.329,
+            19.695,
+            19.812,
+            19.494,
+            19.644,
+            19.682,
+            19.444,
+            19.573,
+            19.263,
+            19.557,
+            19.548
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM alpine:3.22\n[rivet]   15.283 ms  index layer metadata\n[rivet] BUILT COPY message /message\n[rivet] CMD\n[rivet] sha256:ff042d21700e2af4141594bbd539194fc87c38fbc8aa1a68e848470b36300d10 docker.io/library/rivet-bench:amd64\n[rivet]    1.959 ms  publish\n[rivet]   17.739 ms  build\n",
+          "summary": {
+            "p50": 19.564,
+            "p95": 19.787,
+            "min": 19.263,
+            "max": 19.812
+          }
+        },
+        "auto": {
+          "build_ms": [
+            19.801,
+            19.748,
+            19.489,
+            19.391,
+            19.349,
+            19.396,
+            19.332,
+            19.39,
+            19.757,
+            19.398,
+            19.564,
+            19.688,
+            19.507,
+            19.732,
+            19.454,
+            19.353,
+            19.938,
+            19.425,
+            19.672,
+            20.045
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM alpine:3.22\n[rivet]   15.392 ms  index layer metadata\n[rivet] BUILT COPY message /message\n[rivet] CMD\n[rivet] sha256:ff042d21700e2af4141594bbd539194fc87c38fbc8aa1a68e848470b36300d10 docker.io/library/rivet-bench:amd64\n[rivet]    1.747 ms  publish\n[rivet]   17.663 ms  build\n",
+          "summary": {
+            "p50": 19.498,
+            "p95": 19.938,
+            "min": 19.332,
+            "max": 20.045
+          }
+        },
+        "unpacked": {
+          "build_ms": [
+            4.507,
+            4.431,
+            4.386,
+            4.434,
+            4.492,
+            4.388,
+            4.542,
+            4.472,
+            4.383,
+            4.366,
+            4.658,
+            4.464,
+            4.508,
+            4.747,
+            4.285,
+            4.584,
+            4.474,
+            4.896,
+            4.507,
+            4.281
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 0,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM alpine:3.22\n[rivet]    0.238 ms  index layer metadata\n[rivet] BUILT COPY message /message\n[rivet] CMD\n[rivet] sha256:ff042d21700e2af4141594bbd539194fc87c38fbc8aa1a68e848470b36300d10 docker.io/library/rivet-bench:amd64\n[rivet]    1.936 ms  publish\n[rivet]    2.622 ms  build\n",
+          "summary": {
+            "p50": 4.473,
+            "p95": 4.747,
+            "min": 4.281,
+            "max": 4.896
+          }
+        }
+      },
+      "unpack_ms": [
+        28.411,
+        28.276,
+        28.897,
+        29.012,
+        28.808,
+        28.854,
+        28.989,
+        28.189,
+        29.004,
+        28.706,
+        28.167,
+        28.437,
+        28.514,
+        28.897,
+        28.583,
+        29.354,
+        28.795,
+        29.201,
+        28.868,
+        28.965
+      ],
+      "config_and_files_digest": "sha256:32740410604f51eadb425da7e4c4e8911dd898f8e9ce78ea53aaf41256340da7",
+      "archive_digest": "sha256:31769fde9ad404c05e23886bc29aade72ecbd1c308572c3d394daaed866c6cb3",
+      "unpack_summary": {
+        "p50": 28.831,
+        "p95": 29.201,
+        "min": 28.167,
+        "max": 29.354
+      }
+    },
+    "run": {
+      "base": "alpine:3.22",
+      "dockerfile": "FROM alpine:3.22\nRUN echo hello > /message\nCMD [\"cat\", \"/message\"]\n",
+      "policies": {
+        "64_mib": {
+          "build_ms": [
+            34.571,
+            35.109,
+            35.001,
+            35.935,
+            35.451,
+            36.367,
+            37.951,
+            34.389,
+            35.791,
+            35.84,
+            35.023,
+            35.807,
+            35.128,
+            38.526,
+            35.292,
+            34.732,
+            34.784,
+            39.436,
+            36.814,
+            35.548
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM alpine:3.22\n[rivet] snapshot tmpfs limit 64 MiB\n[rivet]   18.569 ms  snapshot in memory\n[rivet]   18.996 ms  prepare rootfs\n[rivet]    4.860 ms  crun\n[rivet]    0.061 ms  unmount rootfs\n[rivet]    0.531 ms  commit RUN layer\n[rivet]   28.645 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c echo hello > /message\n[rivet] CMD\n[rivet] snapshot tmpfs used 8568832 bytes\n[rivet] sha256:b07ed8858ac716f7b0359f6019e98d0b3b8b6e54d1a7bdd2af8a3166eecadf37 docker.io/library/rivet-bench:amd64\n[rivet]    2.011 ms  publish\n[rivet]   32.746 ms  build\n",
+          "summary": {
+            "p50": 35.499,
+            "p95": 38.526,
+            "min": 34.389,
+            "max": 39.436
+          }
+        },
+        "auto": {
+          "build_ms": [
+            36.1,
+            36.072,
+            36.034,
+            36.223,
+            35.849,
+            37.055,
+            37.552,
+            35.364,
+            36.342,
+            37.614,
+            36.368,
+            36.277,
+            36.417,
+            35.252,
+            35.798,
+            35.364,
+            37.82,
+            36.938,
+            37.739,
+            35.329
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 1979,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8568832,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM alpine:3.22\n[rivet] snapshot tmpfs limit 1979 MiB\n[rivet]   18.484 ms  snapshot in memory\n[rivet]   18.922 ms  prepare rootfs\n[rivet]    5.543 ms  crun\n[rivet]    0.070 ms  unmount rootfs\n[rivet]    0.529 ms  commit RUN layer\n[rivet]   29.728 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c echo hello > /message\n[rivet] CMD\n[rivet] snapshot tmpfs used 8568832 bytes\n[rivet] sha256:b07ed8858ac716f7b0359f6019e98d0b3b8b6e54d1a7bdd2af8a3166eecadf37 docker.io/library/rivet-bench:amd64\n[rivet]    2.034 ms  publish\n[rivet]   34.053 ms  build\n",
+          "summary": {
+            "p50": 36.25,
+            "p95": 37.739,
+            "min": 35.252,
+            "max": 37.82
+          }
+        },
+        "unpacked": {
+          "build_ms": [
+            15.283,
+            15.308,
+            15.51,
+            16.11,
+            15.273,
+            15.901,
+            15.103,
+            15.638,
+            15.251,
+            15.53,
+            15.638,
+            16.058,
+            15.387,
+            15.712,
+            15.701,
+            15.779,
+            15.543,
+            16.063,
+            16.508,
+            15.629
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 0,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM alpine:3.22\n[rivet] snapshot tmpfs limit 1977 MiB\n[rivet]    0.379 ms  prepare rootfs\n[rivet]    4.791 ms  crun\n[rivet]    0.067 ms  unmount rootfs\n[rivet]    0.667 ms  commit RUN layer\n[rivet]   10.684 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c echo hello > /message\n[rivet] CMD\n[rivet] snapshot tmpfs used 0 bytes\n[rivet] sha256:b07ed8858ac716f7b0359f6019e98d0b3b8b6e54d1a7bdd2af8a3166eecadf37 docker.io/library/rivet-bench:amd64\n[rivet]    1.948 ms  publish\n[rivet]   13.193 ms  build\n",
+          "summary": {
+            "p50": 15.633,
+            "p95": 16.11,
+            "min": 15.103,
+            "max": 16.508
+          }
+        }
+      },
+      "unpack_ms": [
+        29.121,
+        29.289,
+        30.25,
+        29.868,
+        29.626,
+        29.058,
+        29.209,
+        29.232,
+        28.502,
+        30.32,
+        31.006,
+        29.888,
+        29.676,
+        29.263,
+        31.351,
+        30.067,
+        32.897,
+        29.482,
+        36.736,
+        29.306
+      ],
+      "config_and_files_digest": "sha256:f1a12541629e65672f0bf187b13635f4c4bb5bcb024f0e4149b9d1b90df913be",
+      "archive_digest": "sha256:23b92fe6524187ed40ab1fb5680738351654d6ce9b55c4d7e1cccd7d53ecf357",
+      "unpack_summary": {
+        "p50": 29.651,
+        "p95": 32.897,
+        "min": 28.502,
+        "max": 36.736
+      }
+    },
+    "multi": {
+      "base": "alpine:3.22",
+      "dockerfile": "ARG ALPINE=alpine:3.22\nFROM ${ALPINE} AS build\nARG GREETING=bonjour\nWORKDIR /work\nCOPY src/ ./\nRUN test ! -f secret.env && mkdir -p /out && \\\n    printf '%s %s\\n' \"$GREETING\" \"$(cat name.txt)\" > /out/message\nRUN rm name.txt && test -s /out/message\nFROM ${ALPINE}\nWORKDIR /app\nCOPY --from=build --chown=1000:1000 --chmod=0444 /out/message ./message\nENV MODE=production\nLABEL example=\"Rivet multi-stage\"\nUSER 1000:1000\nEXPOSE 8080\nHEALTHCHECK --interval=10s --retries=2 CMD test -s /app/message\nENTRYPOINT [\"/bin/cat\"]\nCMD [\"message\"]\n",
+      "policies": {
+        "64_mib": {
+          "build_ms": [
+            44.803,
+            44.846,
+            44.264,
+            44.528,
+            45.13,
+            45.412,
+            44.873,
+            44.713,
+            43.924,
+            44.522,
+            44.812,
+            44.789,
+            44.598,
+            44.284,
+            44.146,
+            44.421,
+            44.981,
+            45.091,
+            44.615,
+            44.13
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM alpine:3.22\n[rivet] snapshot tmpfs limit 64 MiB\n[rivet]   18.660 ms  snapshot in memory\n[rivet] ARG\n[rivet]    0.361 ms  index layer metadata\n[rivet] BUILT WORKDIR /work\n[rivet]    0.069 ms  index layer metadata\n[rivet] BUILT COPY src/ ./\n[rivet]    0.108 ms  snapshot in memory\n[rivet]    0.039 ms  snapshot in memory\n[rivet]    0.605 ms  prepare rootfs\n[rivet]    5.971 ms  crun\n[rivet]    0.078 ms  unmount rootfs\n[rivet]    0.620 ms  commit RUN layer\n[rivet]    7.419 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c test ! -f secret.env && mkdir -p /out &&     printf '%s %s\\n' \"$GREETING\" \"$(cat name.txt)\" > /out/message\n[rivet]    0.114 ms  snapshot in memory\n[rivet]    0.496 ms  prepare rootfs\n[rivet]    5.110 ms  crun\n[rivet]    0.064 ms  unmount rootfs\n[rivet]    0.572 ms  commit RUN layer\n[rivet]    6.373 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c rm name.txt && test -s /out/message\n[rivet] stage 1 FROM alpine:3.22\n[rivet]    0.211 ms  index layer metadata\n[rivet] BUILT WORKDIR /app\n[rivet]    0.054 ms  index layer metadata\n[rivet] BUILT COPY /out/message ./message\n[rivet] ENV\n[rivet] LABEL\n[rivet] USER\n[rivet] EXPOSE\n[rivet] HEALTHCHECK\n[rivet] ENTRYPOINT\n[rivet] CMD\n[rivet] snapshot tmpfs used 8577024 bytes\n[rivet] sha256:05e2c0c9905d9b58212e0af264745a207df3aef4edc8e547c58bbb8f0149ac98 docker.io/library/rivet-bench:amd64\n[rivet]    1.868 ms  publish\n[rivet]   42.675 ms  build\n",
+          "summary": {
+            "p50": 44.664,
+            "p95": 45.13,
+            "min": 43.924,
+            "max": 45.412
+          }
+        },
+        "auto": {
+          "build_ms": [
+            45.084,
+            45.908,
+            44.917,
+            45.023,
+            45.558,
+            46.604,
+            44.997,
+            45.821,
+            45.819,
+            45.446,
+            44.877,
+            45.247,
+            45.302,
+            45.082,
+            45.747,
+            45.922,
+            44.701,
+            45.624,
+            45.165,
+            45.669
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 1979,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8577024,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM alpine:3.22\n[rivet] snapshot tmpfs limit 1979 MiB\n[rivet]   18.660 ms  snapshot in memory\n[rivet] ARG\n[rivet]    0.343 ms  index layer metadata\n[rivet] BUILT WORKDIR /work\n[rivet]    0.060 ms  index layer metadata\n[rivet] BUILT COPY src/ ./\n[rivet]    0.089 ms  snapshot in memory\n[rivet]    0.037 ms  snapshot in memory\n[rivet]    0.576 ms  prepare rootfs\n[rivet]    5.820 ms  crun\n[rivet]    0.082 ms  unmount rootfs\n[rivet]    0.705 ms  commit RUN layer\n[rivet]    7.326 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c test ! -f secret.env && mkdir -p /out &&     printf '%s %s\\n' \"$GREETING\" \"$(cat name.txt)\" > /out/message\n[rivet]    0.124 ms  snapshot in memory\n[rivet]    0.540 ms  prepare rootfs\n[rivet]    5.001 ms  crun\n[rivet]    0.100 ms  unmount rootfs\n[rivet]    0.582 ms  commit RUN layer\n[rivet]    6.380 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c rm name.txt && test -s /out/message\n[rivet] stage 1 FROM alpine:3.22\n[rivet]    0.192 ms  index layer metadata\n[rivet] BUILT WORKDIR /app\n[rivet]    0.045 ms  index layer metadata\n[rivet] BUILT COPY /out/message ./message\n[rivet] ENV\n[rivet] LABEL\n[rivet] USER\n[rivet] EXPOSE\n[rivet] HEALTHCHECK\n[rivet] ENTRYPOINT\n[rivet] CMD\n[rivet] snapshot tmpfs used 8577024 bytes\n[rivet] sha256:05e2c0c9905d9b58212e0af264745a207df3aef4edc8e547c58bbb8f0149ac98 docker.io/library/rivet-bench:amd64\n[rivet]    1.903 ms  publish\n[rivet]   43.030 ms  build\n",
+          "summary": {
+            "p50": 45.374,
+            "p95": 45.922,
+            "min": 44.701,
+            "max": 46.604
+          }
+        },
+        "unpacked": {
+          "build_ms": [
+            25.275,
+            24.65,
+            25.147,
+            24.983,
+            24.971,
+            25.47,
+            24.146,
+            24.233,
+            25.01,
+            24.534,
+            24.658,
+            24.801,
+            24.657,
+            24.261,
+            24.222,
+            24.544,
+            25.791,
+            26.017,
+            25.059,
+            25.657
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1977,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM alpine:3.22\n[rivet] ARG\n[rivet]    0.252 ms  index layer metadata\n[rivet] BUILT WORKDIR /work\n[rivet]    0.051 ms  index layer metadata\n[rivet] BUILT COPY src/ ./\n[rivet] snapshot tmpfs limit 1977 MiB\n[rivet]    0.108 ms  snapshot in memory\n[rivet]    0.046 ms  snapshot in memory\n[rivet]    0.684 ms  prepare rootfs\n[rivet]    5.839 ms  crun\n[rivet]    0.087 ms  unmount rootfs\n[rivet]    0.687 ms  commit RUN layer\n[rivet]   12.014 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c test ! -f secret.env && mkdir -p /out &&     printf '%s %s\\n' \"$GREETING\" \"$(cat name.txt)\" > /out/message\n[rivet]    0.141 ms  snapshot in memory\n[rivet]    0.605 ms  prepare rootfs\n[rivet]    5.221 ms  crun\n[rivet]    0.067 ms  unmount rootfs\n[rivet]    0.515 ms  commit RUN layer\n[rivet]    6.562 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c rm name.txt && test -s /out/message\n[rivet] stage 1 FROM alpine:3.22\n[rivet]    0.274 ms  index layer metadata\n[rivet] BUILT WORKDIR /app\n[rivet]    0.051 ms  index layer metadata\n[rivet] BUILT COPY /out/message ./message\n[rivet] ENV\n[rivet] LABEL\n[rivet] USER\n[rivet] EXPOSE\n[rivet] HEALTHCHECK\n[rivet] ENTRYPOINT\n[rivet] CMD\n[rivet] snapshot tmpfs used 8192 bytes\n[rivet] sha256:05e2c0c9905d9b58212e0af264745a207df3aef4edc8e547c58bbb8f0149ac98 docker.io/library/rivet-bench:amd64\n[rivet]    2.035 ms  publish\n[rivet]   23.178 ms  build\n",
+          "summary": {
+            "p50": 24.886,
+            "p95": 25.791,
+            "min": 24.146,
+            "max": 26.017
+          }
+        }
+      },
+      "unpack_ms": [
+        29.276,
+        29.084,
+        28.827,
+        28.808,
+        30.115,
+        29.287,
+        28.913,
+        28.95,
+        30.102,
+        28.653,
+        28.978,
+        32.705,
+        28.859,
+        28.35,
+        28.659,
+        29.59,
+        29.996,
+        28.652,
+        29.186,
+        29.418
+      ],
+      "config_and_files_digest": "sha256:f845903148d0091b34d34e0adc890435ae549a9906d8c0156ccd93d47df3ea02",
+      "archive_digest": "sha256:80e64f22b73c3739290b34ad431c7ca395407fae9dbe00ce9083c2ffcb5fd8f2",
+      "unpack_summary": {
+        "p50": 29.031,
+        "p95": 30.115,
+        "min": 28.35,
+        "max": 32.705
+      }
+    },
+    "node": {
+      "base": "node:24-alpine",
+      "dockerfile": "FROM node:24-alpine\nWORKDIR /app\nCOPY index.js .\nRUN node --check index.js && chown -R node:node /app\nUSER node\nRUN node -p 'process.getuid()' > /app/uid\nCMD [\"node\", \"index.js\"]\n",
+      "policies": {
+        "64_mib": {
+          "build_ms": [
+            491.359,
+            490.301,
+            512.136,
+            491.979,
+            494.909,
+            490.852,
+            483.046,
+            487.128,
+            488.046,
+            490.383,
+            485.149,
+            488.511,
+            494.772,
+            481.664,
+            481.783,
+            496.593,
+            479.519,
+            488.123,
+            495.022,
+            490.432
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 14151680,
+              "disk_snapshots": 1
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM node:24-alpine\n[rivet] snapshot tmpfs limit 64 MiB\n[rivet]   18.774 ms  snapshot in memory\n[rivet]  361.088 ms  snapshot on disk\n[rivet]    6.425 ms  snapshot in memory\n[rivet]    0.142 ms  snapshot in memory\n[rivet]    2.182 ms  index layer metadata\n[rivet] BUILT WORKDIR /app\n[rivet]    0.052 ms  index layer metadata\n[rivet] BUILT COPY index.js .\n[rivet]    0.107 ms  snapshot in memory\n[rivet]    0.046 ms  snapshot in memory\n[rivet]    0.710 ms  prepare rootfs\n[rivet]   28.032 ms  crun\n[rivet]    0.024 ms  unmount rootfs\n[rivet]    0.618 ms  commit RUN layer\n[rivet]   29.579 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c node --check index.js && chown -R node:node /app\n[rivet] USER\n[rivet]    0.129 ms  snapshot in memory\n[rivet]    0.614 ms  prepare rootfs\n[rivet]   38.145 ms  crun\n[rivet]    0.029 ms  unmount rootfs\n[rivet]    0.584 ms  commit RUN layer\n[rivet]   39.552 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c node -p 'process.getuid()' > /app/uid\n[rivet] CMD\n[rivet] snapshot tmpfs used 14151680 bytes\n[rivet] sha256:232738c5be4ee7fbd8c04054e5d8cfc7158b721fb1c6ba7753137157bf271b80 docker.io/library/rivet-bench:amd64\n[rivet]   25.575 ms  publish\n[rivet]  488.965 ms  build\n",
+          "summary": {
+            "p50": 490.342,
+            "p95": 496.593,
+            "min": 479.519,
+            "max": 512.136
+          }
+        },
+        "auto": {
+          "build_ms": [
+            461.577,
+            458.953,
+            535.599,
+            458.298,
+            456.837,
+            461.91,
+            473.316,
+            457.128,
+            455.957,
+            454.444,
+            455.196,
+            460.402,
+            475.809,
+            484.83,
+            481.966,
+            487.664,
+            458.175,
+            458.446,
+            498.816,
+            460.306
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 178647040,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM node:24-alpine\n[rivet] snapshot tmpfs limit 1967 MiB\n[rivet]   19.102 ms  snapshot in memory\n[rivet]  329.814 ms  snapshot in memory\n[rivet]    6.577 ms  snapshot in memory\n[rivet]    0.164 ms  snapshot in memory\n[rivet]    1.949 ms  index layer metadata\n[rivet] BUILT WORKDIR /app\n[rivet]    0.054 ms  index layer metadata\n[rivet] BUILT COPY index.js .\n[rivet]    0.101 ms  snapshot in memory\n[rivet]    0.047 ms  snapshot in memory\n[rivet]    0.763 ms  prepare rootfs\n[rivet]   27.822 ms  crun\n[rivet]    0.053 ms  unmount rootfs\n[rivet]    0.515 ms  commit RUN layer\n[rivet]   29.337 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c node --check index.js && chown -R node:node /app\n[rivet] USER\n[rivet]    0.131 ms  snapshot in memory\n[rivet]    0.630 ms  prepare rootfs\n[rivet]   32.135 ms  crun\n[rivet]    0.026 ms  unmount rootfs\n[rivet]    0.478 ms  commit RUN layer\n[rivet]   33.441 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c node -p 'process.getuid()' > /app/uid\n[rivet] CMD\n[rivet] snapshot tmpfs used 178647040 bytes\n[rivet] sha256:232738c5be4ee7fbd8c04054e5d8cfc7158b721fb1c6ba7753137157bf271b80 docker.io/library/rivet-bench:amd64\n[rivet]   32.123 ms  publish\n[rivet]  458.693 ms  build\n",
+          "summary": {
+            "p50": 460.354,
+            "p95": 498.816,
+            "min": 454.444,
+            "max": 535.599
+          }
+        },
+        "unpacked": {
+          "build_ms": [
+            99.335,
+            115.752,
+            102.347,
+            95.963,
+            101.332,
+            99.564,
+            117.998,
+            100.042,
+            99.314,
+            95.19,
+            97.266,
+            98.456,
+            109.071,
+            96.93,
+            98.495,
+            100.447,
+            102.283,
+            98.701,
+            103.217,
+            100.089
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 1966,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1966,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1966,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1966,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1967,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 8192,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM node:24-alpine\n[rivet]    1.871 ms  index layer metadata\n[rivet] BUILT WORKDIR /app\n[rivet]    0.049 ms  index layer metadata\n[rivet] BUILT COPY index.js .\n[rivet] snapshot tmpfs limit 1966 MiB\n[rivet]    0.113 ms  snapshot in memory\n[rivet]    0.047 ms  snapshot in memory\n[rivet]    0.655 ms  prepare rootfs\n[rivet]   28.101 ms  crun\n[rivet]    0.021 ms  unmount rootfs\n[rivet]    0.541 ms  commit RUN layer\n[rivet]   34.210 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c node --check index.js && chown -R node:node /app\n[rivet] USER\n[rivet]    0.137 ms  snapshot in memory\n[rivet]    0.623 ms  prepare rootfs\n[rivet]   34.125 ms  crun\n[rivet]    0.106 ms  unmount rootfs\n[rivet]    0.675 ms  commit RUN layer\n[rivet]   35.721 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c node -p 'process.getuid()' > /app/uid\n[rivet] CMD\n[rivet] snapshot tmpfs used 8192 bytes\n[rivet] sha256:232738c5be4ee7fbd8c04054e5d8cfc7158b721fb1c6ba7753137157bf271b80 docker.io/library/rivet-bench:amd64\n[rivet]   23.231 ms  publish\n[rivet]   96.457 ms  build\n",
+          "summary": {
+            "p50": 99.803,
+            "p95": 115.752,
+            "min": 95.19,
+            "max": 117.998
+          }
+        }
+      },
+      "unpack_ms": [
+        398.858,
+        397.633,
+        421.076,
+        400.419,
+        397.049,
+        399.65,
+        400.969,
+        402.647,
+        400.755,
+        396.326,
+        402.855,
+        399.03,
+        412.773,
+        406.503,
+        398.9,
+        398.704,
+        398.849,
+        395.659,
+        406.226,
+        399.666
+      ],
+      "config_and_files_digest": "sha256:a105e012bc0960e824d59419b930f0b88ad91603840ed3cd2be9e7c1599a81f2",
+      "archive_digest": "sha256:fc0c6d64b98f6908bc3b45493784a1883bec5a521e903c04c05fbc88fa1a2c6d",
+      "unpack_summary": {
+        "p50": 399.658,
+        "p95": 412.773,
+        "min": 395.659,
+        "max": 421.076
+      }
+    },
+    "npm": {
+      "base": "node:24-alpine",
+      "dockerfile": "FROM node:24-alpine AS deps\nENV NPM_CONFIG_UPDATE_NOTIFIER=false CI=true\nWORKDIR /app\nCOPY package*.json ./\nCOPY vendor/ ./vendor/\nRUN --mount=type=cache,target=/root/.npm npm ci --offline --no-audit --no-fund\nFROM deps AS build\nCOPY . .\nRUN test ! -f omitted.txt && npm run build\nFROM node:24-alpine\nWORKDIR /srv\nCOPY --from=build --chown=node:node /app/dist/ ./\nUSER node\nCMD [\"node\",\"index.js\"]\n",
+      "policies": {
+        "64_mib": {
+          "build_ms": [
+            958.497,
+            1004.277,
+            984.003,
+            1012.259,
+            1001.333,
+            966.481,
+            978.722,
+            981.418,
+            960.513,
+            988.673,
+            1005.909,
+            973.527,
+            967.276,
+            992.789,
+            960.495,
+            966.071,
+            995.886,
+            980.372,
+            962.778,
+            975.322
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            },
+            {
+              "limit_mib": 64,
+              "allocated_bytes": 16875520,
+              "disk_snapshots": 1
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM node:24-alpine\n[rivet] snapshot tmpfs limit 64 MiB\n[rivet]   18.673 ms  snapshot in memory\n[rivet]  359.917 ms  snapshot on disk\n[rivet]    6.648 ms  snapshot in memory\n[rivet]    0.148 ms  snapshot in memory\n[rivet] ENV\n[rivet]    2.011 ms  index layer metadata\n[rivet] BUILT WORKDIR /app\n[rivet]    0.053 ms  index layer metadata\n[rivet] BUILT COPY package*.json ./\n[rivet]    0.050 ms  index layer metadata\n[rivet] BUILT COPY vendor/ ./vendor/\n[rivet]    0.201 ms  snapshot in memory\n[rivet]    0.094 ms  snapshot in memory\n[rivet]    0.043 ms  snapshot in memory\n[rivet]    1.136 ms  prepare rootfs\n\nadded 1 package in 252ms\n[rivet]  364.323 ms  crun\n[rivet]    2.076 ms  unmount rootfs\n[rivet]   23.052 ms  commit RUN layer\n[rivet]  390.818 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c npm ci --offline --no-audit --no-fund\n[rivet] stage 1 FROM deps\n[rivet]   15.365 ms  snapshot in memory\n[rivet]    2.355 ms  index layer metadata\n[rivet] BUILT COPY . .\n[rivet]    0.336 ms  snapshot in memory\n[rivet]    0.871 ms  prepare rootfs\n\n> rivet-demo@1.0.0 build\n> node build.js\n\n[rivet]  124.077 ms  crun\n[rivet]    0.022 ms  unmount rootfs\n[rivet]    0.781 ms  commit RUN layer\n[rivet]  125.947 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c test ! -f omitted.txt && npm run build\n[rivet] stage 2 FROM node:24-alpine\n[rivet]    1.633 ms  index layer metadata\n[rivet] WORKDIR /srv\n[rivet]    1.282 ms  select stage directories\n[rivet]    0.000 ms  index layer metadata\n[rivet] BUILT COPY /app/dist/ ./\n[rivet] USER\n[rivet] CMD\n[rivet] snapshot tmpfs used 16875520 bytes\n[rivet] sha256:63adf6ae53623e0d945c59e649a7d9e41be86cfa95160c7c9f509c314cfa4285 docker.io/library/rivet-bench:amd64\n[rivet]   23.290 ms  publish\n[rivet]  955.650 ms  build\n",
+          "summary": {
+            "p50": 979.547,
+            "p95": 1005.909,
+            "min": 958.497,
+            "max": 1012.259
+          }
+        },
+        "auto": {
+          "build_ms": [
+            961.064,
+            944.901,
+            988.139,
+            962.422,
+            964.579,
+            966.831,
+            943.576,
+            945.967,
+            1035.921,
+            937.09,
+            934.291,
+            935.217,
+            947.637,
+            929.317,
+            943.659,
+            954.94,
+            937.04,
+            940.409,
+            977.933,
+            952.576
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 2057,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 181370880,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM node:24-alpine\n[rivet] snapshot tmpfs limit 2057 MiB\n[rivet]   18.670 ms  snapshot in memory\n[rivet]  338.225 ms  snapshot in memory\n[rivet]    6.830 ms  snapshot in memory\n[rivet]    0.160 ms  snapshot in memory\n[rivet] ENV\n[rivet]    2.220 ms  index layer metadata\n[rivet] BUILT WORKDIR /app\n[rivet]    0.058 ms  index layer metadata\n[rivet] BUILT COPY package*.json ./\n[rivet]    0.053 ms  index layer metadata\n[rivet] BUILT COPY vendor/ ./vendor/\n[rivet]    0.196 ms  snapshot in memory\n[rivet]    0.093 ms  snapshot in memory\n[rivet]    0.044 ms  snapshot in memory\n[rivet]    1.130 ms  prepare rootfs\n\nadded 1 package in 259ms\n[rivet]  377.971 ms  crun\n[rivet]    2.052 ms  unmount rootfs\n[rivet]   24.402 ms  commit RUN layer\n[rivet]  405.767 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c npm ci --offline --no-audit --no-fund\n[rivet] stage 1 FROM deps\n[rivet]   15.646 ms  snapshot in memory\n[rivet]    2.552 ms  index layer metadata\n[rivet] BUILT COPY . .\n[rivet]    0.342 ms  snapshot in memory\n[rivet]    0.910 ms  prepare rootfs\n\n> rivet-demo@1.0.0 build\n> node build.js\n\n[rivet]  131.055 ms  crun\n[rivet]    0.038 ms  unmount rootfs\n[rivet]    1.241 ms  commit RUN layer\n[rivet]  133.458 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c test ! -f omitted.txt && npm run build\n[rivet] stage 2 FROM node:24-alpine\n[rivet]    1.631 ms  index layer metadata\n[rivet] WORKDIR /srv\n[rivet]    1.284 ms  select stage directories\n[rivet]    0.000 ms  index layer metadata\n[rivet] BUILT COPY /app/dist/ ./\n[rivet] USER\n[rivet] CMD\n[rivet] snapshot tmpfs used 181370880 bytes\n[rivet] sha256:63adf6ae53623e0d945c59e649a7d9e41be86cfa95160c7c9f509c314cfa4285 docker.io/library/rivet-bench:amd64\n[rivet]   23.476 ms  publish\n[rivet]  958.023 ms  build\n",
+          "summary": {
+            "p50": 946.802,
+            "p95": 988.139,
+            "min": 929.317,
+            "max": 1035.921
+          }
+        },
+        "unpacked": {
+          "build_ms": [
+            654.924,
+            599.677,
+            602.211,
+            591.874,
+            594.273,
+            624.257,
+            591.898,
+            586.237,
+            586.497,
+            589.072,
+            582.537,
+            608.461,
+            582.949,
+            577.763,
+            600.211,
+            590.272,
+            582.897,
+            602.676,
+            647.274,
+            577.047
+          ],
+          "tmpfs": [
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1973,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1945,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1975,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            },
+            {
+              "limit_mib": 1974,
+              "allocated_bytes": 2732032,
+              "disk_snapshots": 0
+            }
+          ],
+          "trace": "[rivet] stage 0 FROM node:24-alpine\n[rivet] ENV\n[rivet]    2.953 ms  index layer metadata\n[rivet] BUILT WORKDIR /app\n[rivet]    0.073 ms  index layer metadata\n[rivet] BUILT COPY package*.json ./\n[rivet]    0.063 ms  index layer metadata\n[rivet] BUILT COPY vendor/ ./vendor/\n[rivet] snapshot tmpfs limit 1973 MiB\n[rivet]    0.213 ms  snapshot in memory\n[rivet]    0.094 ms  snapshot in memory\n[rivet]    0.037 ms  snapshot in memory\n[rivet]    1.035 ms  prepare rootfs\n\nadded 1 package in 294ms\n[rivet]  418.930 ms  crun\n[rivet]    2.262 ms  unmount rootfs\n[rivet]   26.187 ms  commit RUN layer\n[rivet]  453.470 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c npm ci --offline --no-audit --no-fund\n[rivet] stage 1 FROM deps\n[rivet]   19.089 ms  snapshot in memory\n[rivet]    3.787 ms  index layer metadata\n[rivet] BUILT COPY . .\n[rivet]    0.313 ms  snapshot in memory\n[rivet]    0.812 ms  prepare rootfs\n\n> rivet-demo@1.0.0 build\n> node build.js\n\n[rivet]  139.317 ms  crun\n[rivet]    0.081 ms  unmount rootfs\n[rivet]    0.863 ms  commit RUN layer\n[rivet]  141.282 ms  RUN miss\n[rivet] BUILT RUN /bin/sh -c test ! -f omitted.txt && npm run build\n[rivet] stage 2 FROM node:24-alpine\n[rivet]    1.550 ms  index layer metadata\n[rivet] WORKDIR /srv\n[rivet]    1.291 ms  select stage directories\n[rivet]    0.000 ms  index layer metadata\n[rivet] BUILT COPY /app/dist/ ./\n[rivet] USER\n[rivet] CMD\n[rivet] snapshot tmpfs used 2732032 bytes\n[rivet] sha256:63adf6ae53623e0d945c59e649a7d9e41be86cfa95160c7c9f509c314cfa4285 docker.io/library/rivet-bench:amd64\n[rivet]   24.270 ms  publish\n[rivet]  651.622 ms  build\n",
+          "summary": {
+            "p50": 591.886,
+            "p95": 647.274,
+            "min": 577.047,
+            "max": 654.924
+          }
+        }
+      },
+      "unpack_ms": [
+        425.453,
+        400.64,
+        407.679,
+        406.194,
+        403.552,
+        437.972,
+        404.796,
+        399.453,
+        402.184,
+        406.038,
+        399.622,
+        405.125,
+        399.403,
+        396.141,
+        407.381,
+        397.174,
+        395.001,
+        402.442,
+        429.8,
+        399.394
+      ],
+      "config_and_files_digest": "sha256:cb35950abff871232c45841f3b856b74eb03c844e980d0bb1c0112f4d3c1cc89",
+      "archive_digest": "sha256:78d4699778827be2920e40c46345dd5320b8058d0e1bdb8a527f709bd9dfdbad",
+      "unpack_summary": {
+        "p50": 402.997,
+        "p95": 429.8,
+        "min": 395.001,
+        "max": 437.972
+      }
+    }
+  },
+  "bases": {
+    "alpine:3.22": {
+      "config": {
+        "mediaType": "application/vnd.oci.image.config.v1+json",
+        "digest": "sha256:812e99317af7009fea987b5ad913e63f8494c2d6e596b59b6ac8b8f91f7766e8",
+        "size": 611
+      },
+      "layers": [
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:710f3da1112f360bed5d2908205aeee86b9d04ecd471354cf7049a2f0bdb5c72",
+          "size": 3794375
+        }
+      ],
+      "digest": "sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63",
+      "index_digest": "sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+    },
+    "node:24-alpine": {
+      "config": {
+        "mediaType": "application/vnd.oci.image.config.v1+json",
+        "digest": "sha256:a014356ac290deb1b3b77b4fc574dee9fe24f6dda5edca85aaf6dbaf19d3d5d8",
+        "size": 6676
+      },
+      "layers": [
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:da0a1c98e295b19bf90c5840431e659b00b7b814a34fb0f154b38040131cf2a1",
+          "size": 3873817
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:bb13f0333d2bfd72be96f30fd646a54050c49a5dd5dfbf7bc34c1dd99df56b64",
+          "size": 57669609
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:b2c0fd336fa55771e605f285876d0d87bfe532815a216c1ffd967d2d3f0d10c6",
+          "size": 1262405
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:83945018ef1d3aa4549cb1365427798691677d6ba0daa9f8b92a7d7860987dbd",
+          "size": 444
+        }
+      ],
+      "digest": "sha256:315dfd2667ee8871f17e3ff68ceb3712a85c42f50356853103d1d341e7b5fb70",
+      "index_digest": "sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f"
+    }
+  }
+}

@@ -1,0 +1,636 @@
+{
+  "environment": {
+    "date": "2026-12-19T16:44:10Z",
+    "kernel": "7.0.14-25-pve",
+    "cpu": "AMD Ryzen 7 5800X 8-Core Processor",
+    "cpus": 4,
+    "docker": "29.10.2",
+    "buildx": "github.com/docker/buildx v0.39.1 334b63fe2bb0f0e89a8fd067704a0d113f57ec25",
+    "buildkit": "NAME/NODE     DRIVER/ENDPOINT   STATUS    BUILDKIT   PLATFORMS\ndefault*      docker                                 \n \\_ default    \\_ default       running   v0.35.2    linux/amd64 (+3)",
+    "arch": "x86_64",
+    "base": {
+      "config": {
+        "mediaType": "application/vnd.oci.image.config.v1+json",
+        "digest": "sha256:a014356ac290deb1b3b77b4fc574dee9fe24f6dda5edca85aaf6dbaf19d3d5d8",
+        "size": 6676
+      },
+      "layers": [
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:da0a1c98e295b19bf90c5840431e659b00b7b814a34fb0f154b38040131cf2a1",
+          "size": 3873817
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:bb13f0333d2bfd72be96f30fd646a54050c49a5dd5dfbf7bc34c1dd99df56b64",
+          "size": 57669609
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:b2c0fd336fa55771e605f285876d0d87bfe532815a216c1ffd967d2d3f0d10c6",
+          "size": 1262405
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:83945018ef1d3aa4549cb1365427798691677d6ba0daa9f8b92a7d7860987dbd",
+          "size": 444
+        }
+      ],
+      "digest": "sha256:315dfd2667ee8871f17e3ff68ceb3712a85c42f50356853103d1d341e7b5fb70",
+      "index_digest": "sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f"
+    },
+    "rivet_binary": "sha256:9a05e774e0282c4203d4d23bb7c33e4f0dababfcf3e008bdc8896a349eda8d21",
+    "samples": 20,
+    "rivet_uid": 0,
+    "exporter": "Docker image store",
+    "provenance": false,
+    "network": "none",
+    "mode": "load",
+    "base_name": "node:24-alpine",
+    "docker_base_id": "sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f",
+    "docker_base_diff_ids": [
+      "sha256:192ef72f2d77ba1ab2ecf129e48326122398b53a3b67f8b5301e97c807a02eb3",
+      "sha256:981c693a9dd5bc18637669172fbfdd10893094bb3caf3ef4bf587a1955ffb2b8",
+      "sha256:5ab4a75cdcb14bd083bbf4514ce07c639cfd3a4496996ec0b3f3271b4e6c0cbb",
+      "sha256:ab1d4b61e1f9edbba2b38f820b473b61a254d83a3ca27f395fb31e2ec21470ae"
+    ],
+    "script_sha256": "sha256:52f3bdbac359411ec348eaf939651e8f25f6c6f4749dfbd1266fefaa019b730c",
+    "rivet_version": "rivet 0.1.0",
+    "crun": "crun version 1.21",
+    "kernel_page_cache_flushed": false,
+    "duration": "spawn to exit including output; verification and cache preparation excluded"
+  },
+  "cases": {
+    "node": {
+      "dockerfile": "FROM node:24-alpine\nWORKDIR /app\nCOPY index.js .\nRUN node --check index.js && chown -R node:node /app\nUSER node\nRUN node -p 'process.getuid()' > /app/uid\nCMD [\"node\", \"index.js\"]\n",
+      "verified_files": 2,
+      "config_and_files_digest": "sha256:a105e012bc0960e824d59419b930f0b88ad91603840ed3cd2be9e7c1599a81f2",
+      "argv": {
+        "rivet": [
+          "$WORK/docker",
+          "build",
+          "--provenance=false",
+          "--network=none",
+          "--progress=plain",
+          "-t",
+          "rivet-bench:rivet",
+          "$WORK/build/node"
+        ],
+        "docker": [
+          "docker",
+          "build",
+          "--provenance=false",
+          "--network=none",
+          "--progress=plain",
+          "-t",
+          "rivet-bench:docker",
+          "$WORK/build/node"
+        ]
+      },
+      "trace": {
+        "base_only": {
+          "rivet": "[rivet] stage 0 FROM node:24-alpine\n[rivet] BUILT WORKDIR /app\n[rivet] BUILT COPY index.js .\n[rivet] BUILT RUN /bin/sh -c node --check index.js && chown -R node:node /app\n[rivet] USER\n[rivet] BUILT RUN /bin/sh -c node -p 'process.getuid()' > /app/uid\n[rivet] CMD\n[rivet] sha256:232738c5be4ee7fbd8c04054e5d8cfc7158b721fb1c6ba7753137157bf271b80 docker.io/library/rivet-bench:rivet\n",
+          "docker": "#0 building with \"default\" instance using docker driver\n\n#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 218B done\n#1 DONE 0.0s\n\n#2 [internal] load metadata for docker.io/library/node:24-alpine\n#2 DONE 0.0s\n\n#3 [internal] load .dockerignore\n#3 transferring context: 2B done\n#3 DONE 0.0s\n\n#4 [1/5] FROM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f\n#4 resolve docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f 0.0s done\n#4 DONE 0.1s\n\n#5 [internal] load build context\n#5 transferring context: 263B done\n#5 DONE 0.1s\n\n#6 [2/5] WORKDIR /app\n#6 DONE 0.0s\n\n#7 [3/5] COPY index.js .\n#7 DONE 0.0s\n\n#8 [4/5] RUN node --check index.js && chown -R node:node /app\n#8 DONE 0.1s\n\n#9 [5/5] RUN node -p 'process.getuid()' > /app/uid\n#9 DONE 0.1s\n\n#10 exporting to image\n#10 exporting layers\n#10 exporting layers 0.2s done\n#10 exporting manifest sha256:665ecb6745aee89851952e6b67d0a01a8d76cee5b22837205d6276f4d0aaebf2 done\n#10 exporting config sha256:9a0e22f94b277e6df24a8811e462ee7e58d82fd3dee15714843a31fbc8b88f79 0.0s done\n#10 naming to docker.io/library/rivet-bench:docker done\n#10 unpacking to docker.io/library/rivet-bench:docker 0.1s done\n#10 DONE 0.2s\n"
+        },
+        "warm": {
+          "rivet": "[rivet] stage 0 FROM node:24-alpine\n[rivet] CACHED WORKDIR /app\n[rivet] CACHED COPY index.js .\n[rivet] CACHED RUN /bin/sh -c node --check index.js && chown -R node:node /app\n[rivet] USER\n[rivet] CACHED RUN /bin/sh -c node -p 'process.getuid()' > /app/uid\n[rivet] CMD\n[rivet] sha256:232738c5be4ee7fbd8c04054e5d8cfc7158b721fb1c6ba7753137157bf271b80 docker.io/library/rivet-bench:rivet\n",
+          "docker": "#0 building with \"default\" instance using docker driver\n\n#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 218B done\n#1 DONE 0.0s\n\n#2 [internal] load metadata for docker.io/library/node:24-alpine\n#2 DONE 0.0s\n\n#3 [internal] load .dockerignore\n#3 transferring context: 2B done\n#3 DONE 0.0s\n\n#4 [1/5] FROM docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f\n#4 resolve docker.io/library/node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f 0.0s done\n#4 DONE 0.0s\n\n#5 [internal] load build context\n#5 transferring context: 30B done\n#5 DONE 0.0s\n\n#6 [2/5] WORKDIR /app\n#6 CACHED\n\n#7 [4/5] RUN node --check index.js && chown -R node:node /app\n#7 CACHED\n\n#8 [3/5] COPY index.js .\n#8 CACHED\n\n#9 [5/5] RUN node -p 'process.getuid()' > /app/uid\n#9 CACHED\n\n#10 exporting to image\n#10 exporting layers done\n#10 exporting manifest sha256:e98eca0a50b3ae0ee951abcc3c11121dae8f6a52e4579175b69d5832ad01735b done\n#10 exporting config sha256:82ba94ad4830ccba5003c2ab44555fe9de9936906579443d14c797438a7d971d done\n#10 naming to docker.io/library/rivet-bench:docker done\n#10 unpacking to docker.io/library/rivet-bench:docker done\n#10 DONE 0.0s\n"
+        }
+      },
+      "base_only": {
+        "ms": {
+          "rivet": [
+            1027.975,
+            1020.877,
+            999.393,
+            1119.112,
+            966.094,
+            982.727,
+            1054.288,
+            1078.047,
+            970.336,
+            1081.951,
+            986.273,
+            1162.877,
+            954.08,
+            1027.815,
+            1083.13,
+            1160.065,
+            988.035,
+            1042.338,
+            1016.743,
+            1006.688
+          ],
+          "docker": [
+            804.401,
+            738.411,
+            741.122,
+            756.646,
+            738.514,
+            731.029,
+            754.182,
+            736.036,
+            756.455,
+            740.339,
+            749.837,
+            724.634,
+            738.744,
+            724.506,
+            598.617,
+            786.277,
+            765.3,
+            749.059,
+            736.738,
+            745.398
+          ]
+        },
+        "summary": {
+          "rivet": {
+            "p50": 1024.346,
+            "p95": 1160.065,
+            "min": 954.08,
+            "max": 1162.877
+          },
+          "docker": {
+            "p50": 740.731,
+            "p95": 786.277,
+            "min": 598.617,
+            "max": 804.401
+          }
+        },
+        "audit": [
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 0
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 0
+            }
+          }
+        ],
+        "docker_builder_empty_before_each_build": true,
+        "rivet_base_blobs_only_before_each_build": true,
+        "rivet_empty_before_each_build": false
+      },
+      "warm": {
+        "ms": {
+          "rivet": [
+            43.626,
+            41.972,
+            44.973,
+            45.356,
+            42.011,
+            44.375,
+            43.895,
+            42.788,
+            48.36,
+            43.927,
+            42.724,
+            45.232,
+            43.958,
+            42.372,
+            42.209,
+            41.78,
+            43.084,
+            43.426,
+            43.689,
+            44.716
+          ],
+          "docker": [
+            201.391,
+            234.464,
+            222.229,
+            200.99,
+            199.949,
+            200.337,
+            199.6,
+            201.182,
+            202.116,
+            252.092,
+            203.292,
+            201.887,
+            270.505,
+            212.306,
+            199.765,
+            201.831,
+            218.652,
+            207.455,
+            201.674,
+            203.319
+          ]
+        },
+        "summary": {
+          "rivet": {
+            "p50": 43.657,
+            "p95": 45.356,
+            "min": 41.78,
+            "max": 48.36
+          },
+          "docker": {
+            "p50": 202.002,
+            "p95": 252.092,
+            "min": 199.6,
+            "max": 270.505
+          }
+        },
+        "audit": [
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          },
+          {
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 62830080,
+              "cached": 4
+            },
+            "rivet": {
+              "bytes": 62828544,
+              "cached": 4
+            }
+          }
+        ],
+        "docker_builder_empty_before_each_build": false,
+        "rivet_base_blobs_only_before_each_build": false,
+        "rivet_empty_before_each_build": false
+      }
+    }
+  }
+}

@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flashbake et Docker BuildKit sur Linux amd64</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: var(--foreground, light-dark(#19202a, #edf0f3));
+  --subtle: var(--muted-foreground, light-dark(#576473, #b0b9c3));
+  --line: var(--border, light-dark(#dce1e6, #343941));
+  --rv: var(--chart-2, light-dark(#007766, #58dfc4));
+  --dk: var(--chart-1, light-dark(#285fab, #83baff));
+  --dot: var(--foreground, light-dark(#293543, #dce5ed));
+  --face: var(--font-sans, system-ui, sans-serif);
+  --dim: var(--secondary, light-dark(#f0f3f6, #272c31));
+}
+* {box-sizing:border-box}
+body {font:13px/1.45 var(--face);color:var(--ink);margin:0 auto;max-width:780px;font-variant-numeric:tabular-nums}
+.controls {display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px}
+label {flex:1;display:grid;gap:4px;font-size:12px;color:var(--subtle)}
+label:first-child {flex:2}
+select {width:100%;min-width:0;font:inherit;font-size:13px;font-weight:550;padding:7px 6px;border-radius:var(--radius,7px);color:var(--ink);border:1px solid var(--line);background:transparent}
+select:focus-visible {outline:2px solid var(--ring, var(--rv))}
+option {background:var(--popover, Canvas);color:var(--ink)}
+p{margin:0}
+#note {margin:8px 0 15px;min-height:38px;line-height:1.5}
+.table {display:grid;grid-template-columns: minmax(112px, 1fr) minmax(155px,2.4fr) minmax(54px, .55fr) minmax(60px,.6fr) minmax(54px,.5fr);column-gap:12px;align-items:center}
+.row {border-top:1px solid var(--line);height:44px}
+.head {height:28px;color:var(--subtle);font-size:12px}
+.case {font-size:13px;font-weight:530;line-height:1.18}
+.plot {position:relative;height:100%}
+.tick, .guide {height:100%;position:absolute;top:0;left:var(--x);border-left:1px solid var(--line)}
+.guide {border-left:1px dashed var(--dot);opacity:.65}
+.axis {position:absolute;bottom:4px;font-size:11px;color:var(--subtle);left:var(--x);transform:translateX(-50%);white-space:nowrap}
+.axis.mark {font-weight:600;color:var(--ink)}
+.segment {position:absolute;top:calc(50% - 1px);left:var(--lo);width:calc(var(--hi) - var(--lo));height:2px;background:var(--subtle);opacity:.55}
+.dot {position:absolute;left:var(--x);top:50%;width:10px;height:10px;transform:translate(-50%,-50%);border-radius:50%;background:var(--rv)}
+.dot.dk {border-radius:2px;background:var(--dk);transform:translate(-50%,-50%) rotate(45deg);width:9px;height:9px}
+.near .dot {top:calc(50% - 6px)}
+.near .dot.dk {top:calc(50% + 6px)}
+.near .segment {display:none}
+.value {text-align:right;font-size:13px;white-space:nowrap}
+.head .value {font-weight:570;font-size:12px}
+.key:before {display:inline-block;width:8px;height:8px;margin-right:5px;border-radius:50%;content:"";background:var(--rv)}
+.key.dk:before {background:var(--dk);border-radius:1px;transform:rotate(45deg)}
+.ratio {font-weight:630}
+.meta {color:var(--subtle);border-top:1px solid var(--line);padding-top:10px;font-size:12px;line-height:1.55}
+#allocation {margin:14px 0 0;line-height:1.5}
+#allocation:empty {display:none}
+.unit {display:flex;gap:10px;justify-content:space-between;font-size:11px;color:var(--subtle);margin-bottom:2px}
+@media (max-width:580px) {
+  label:first-child {flex: auto;width:100%}
+  label {flex:1}
+  #note {font-size:12px;min-height:54px;margin-bottom:10px}
+  .table {grid-template-columns: 90px minmax(80px,1fr) 48px 52px;column-gap:7px}
+  .case,.value,.head .value {font-size:12px}
+  .head {font-size:11px}
+  .ratio,.wide {display:none}
+  .dot {width:8px;height:8px}
+  .dot.dk {height:7px;width:7px}
+  .key:before {height:6px;width:6px;margin-right:3px}
+  .meta {font-size:11px}
+  .unit {font-size:11px}
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="controls">
+    <label>Sortie et origine de la base
+      <select id="mode">
+        <option value="oci">Archive OCI gzip</option>
+        <option value="load">Image dans Docker · deux caches</option>
+        <option value="docker-base">Image dans Docker · base Docker seule</option>
+      </select>
+    </label>
+    <label><span id="stateLabel">État du cache</span>
+      <select id="state">
+        <option value="base_only">Base seule</option>
+        <option value="warm">À chaud</option>
+      </select>
+    </label>
+    <label>Statistique
+      <select id="stat">
+        <option value="p50">Médiane</option>
+        <option value="p95">95ᵉ centile</option>
+      </select>
+    </label>
+  </div>
+  <p id="note" aria-live="polite"></p>
+  <div class="unit"><span>Durées en ms · échelle logarithmique</span><span>Seuil de 50 ms</span></div>
+  <div class="table head">
+    <div>Scénario</div>
+    <div class="plot" id="ticks"></div>
+    <div class="value key" id="left">Flashbake</div><div class="value key dk" id="right">Docker</div><div class="value ratio">Facteur</div>
+  </div>
+  <section id="rows" aria-live="polite" aria-label="Temps par scénario"></section>
+  <footer class="meta"><div id="hardware"></div><div id="scope"></div></footer>
+  <p id="allocation"></p>
+</main>
+<script>
+const report={"cases": {"link": "COPY --link 8 o", "copy": "COPY 8 o", "mib": "COPY 1 Mio", "tree": "COPY 256 fichiers", "run": "RUN echo", "multi": "Multi-stage", "thirty": "30 instructions", "node": "Node, 2 RUN", "npm": "npm ci + build"}, "memory": {"copy": {"prepare": {"p50": 28.831, "p95": 29.201, "min": 28.167, "max": 29.354}, "64_mib": {"p50": 19.564, "p95": 19.787, "min": 19.263, "max": 19.812, "mib": 0.0, "limit": 0.0, "disk": 0}, "auto": {"p50": 19.498, "p95": 19.938, "min": 19.332, "max": 20.045, "mib": 0.0, "limit": 0.0, "disk": 0}, "unpacked": {"p50": 4.473, "p95": 4.747, "min": 4.281, "max": 4.896, "mib": 0.0, "limit": 0.0, "disk": 0}}, "run": {"prepare": {"p50": 29.651, "p95": 32.897, "min": 28.502, "max": 36.736}, "64_mib": {"p50": 35.499, "p95": 38.526, "min": 34.389, "max": 39.436, "mib": 8.171875, "limit": 64.0, "disk": 0}, "auto": {"p50": 36.25, "p95": 37.739, "min": 35.252, "max": 37.82, "mib": 8.171875, "limit": 1977.0, "disk": 0}, "unpacked": {"p50": 15.633, "p95": 16.11, "min": 15.103, "max": 16.508, "mib": 0.0, "limit": 1977.0, "disk": 0}}, "multi": {"prepare": {"p50": 29.031, "p95": 30.115, "min": 28.35, "max": 32.705}, "64_mib": {"p50": 44.664, "p95": 45.13, "min": 43.924, "max": 45.412, "mib": 8.1796875, "limit": 64.0, "disk": 0}, "auto": {"p50": 45.374, "p95": 45.922, "min": 44.701, "max": 46.604, "mib": 8.1796875, "limit": 1977.0, "disk": 0}, "unpacked": {"p50": 24.886, "p95": 25.791, "min": 24.146, "max": 26.017, "mib": 0.0078125, "limit": 1977.0, "disk": 0}}, "node": {"prepare": {"p50": 399.658, "p95": 412.773, "min": 395.659, "max": 421.076}, "64_mib": {"p50": 490.342, "p95": 496.593, "min": 479.519, "max": 512.136, "mib": 13.49609375, "limit": 64.0, "disk": 20}, "auto": {"p50": 460.354, "p95": 498.816, "min": 454.444, "max": 535.599, "mib": 170.37109375, "limit": 1973.0, "disk": 0}, "unpacked": {"p50": 99.803, "p95": 115.752, "min": 95.19, "max": 117.998, "mib": 0.0078125, "limit": 1973.0, "disk": 0}}, "npm": {"prepare": {"p50": 402.997, "p95": 429.8, "min": 395.001, "max": 437.972}, "64_mib": {"p50": 979.547, "p95": 1005.909, "min": 958.497, "max": 1012.259, "mib": 16.09375, "limit": 64.0, "disk": 20}, "auto": {"p50": 946.802, "p95": 988.139, "min": 929.317, "max": 1035.921, "mib": 172.96875, "limit": 1975.0, "disk": 0}, "unpacked": {"p50": 591.886, "p95": 647.274, "min": 577.047, "max": 654.924, "mib": 2.60546875, "limit": 1974.0, "disk": 0}}}, "modes": {"oci": ["Archive OCI", "Chaque commande écrit une archive OCI gzip complète. Flashbake tourne sans privilèges et sans accès à Docker."], "load": ["Image chargée dans Docker", "Les deux commandes produisent une image locale utilisable par docker run. Au départ, chaque moteur possède la base."], "docker-base": ["Base initiale dans Docker seul", "Au premier build, Flashbake récupère la base depuis Docker. Le temps inclut la récupération et le chargement de la nouvelle image dans Docker."]}, "data": {"oci": {"link": {"base_only": {"flashbake": {"p50": 4.511, "p95": 4.882, "min": 4.292, "max": 5.452}, "docker": {"p50": 358.435, "p95": 387.526, "min": 347.793, "max": 438.235}}, "warm": {"flashbake": {"p50": 4.152, "p95": 4.331, "min": 3.979, "max": 5.208}, "docker": {"p50": 222.951, "p95": 237.213, "min": 211.38, "max": 240.964}}}, "copy": {"base_only": {"flashbake": {"p50": 20.168, "p95": 21.228, "min": 19.863, "max": 21.937}, "docker": {"p50": 364.134, "p95": 403.573, "min": 358.791, "max": 419.239}}, "warm": {"flashbake": {"p50": 4.527, "p95": 5.363, "min": 4.264, "max": 5.399}, "docker": {"p50": 223.822, "p95": 264.727, "min": 211.004, "max": 299.349}}}, "mib": {"base_only": {"flashbake": {"p50": 30.977, "p95": 32.406, "min": 30.081, "max": 34.821}, "docker": {"p50": 405.447, "p95": 419.317, "min": 389.048, "max": 433.045}}, "warm": {"flashbake": {"p50": 5.633, "p95": 6.552, "min": 5.339, "max": 9.052}, "docker": {"p50": 235.56, "p95": 258.006, "min": 220.188, "max": 277.216}}}, "tree": {"base_only": {"flashbake": {"p50": 28.235, "p95": 31.034, "min": 27.715, "max": 32.971}, "docker": {"p50": 442.241, "p95": 490.767, "min": 417.781, "max": 526.741}}, "warm": {"flashbake": {"p50": 7.818, "p95": 10.994, "min": 7.591, "max": 11.202}, "docker": {"p50": 225.373, "p95": 247.304, "min": 214.306, "max": 262.54}}}, "run": {"base_only": {"flashbake": {"p50": 35.968, "p95": 37.393, "min": 35.144, "max": 38.117}, "docker": {"p50": 417.541, "p95": 461.269, "min": 395.062, "max": 580.885}}, "warm": {"flashbake": {"p50": 4.149, "p95": 4.594, "min": 3.937, "max": 5.638}, "docker": {"p50": 222.881, "p95": 231.909, "min": 215.595, "max": 240.964}}}, "multi": {"base_only": {"flashbake": {"p50": 45.421, "p95": 48.555, "min": 44.401, "max": 51.81}, "docker": {"p50": 637.104, "p95": 687.601, "min": 611.951, "max": 709.426}}, "warm": {"flashbake": {"p50": 4.893, "p95": 5.334, "min": 4.766, "max": 5.803}, "docker": {"p50": 232.938, "p95": 253.12, "min": 225.037, "max": 259.248}}}, "thirty": {"base_only": {"flashbake": {"p50": 95.237, "p95": 102.065, "min": 93.604, "max": 102.519}, "docker": {"p50": 2056.172, "p95": 2229.634, "min": 1547.708, "max": 2322.769}}, "warm": {"flashbake": {"p50": 5.408, "p95": 5.702, "min": 5.19, "max": 5.781}, "docker": {"p50": 356.207, "p95": 398.789, "min": 308.71, "max": 441.657}}}, "node": {"base_only": {"flashbake": {"p50": 468.508, "p95": 490.963, "min": 456.252, "max": 508.143}, "docker": {"p50": 1350.996, "p95": 1475.973, "min": 1215.297, "max": 1497.661}}, "warm": {"flashbake": {"p50": 29.172, "p95": 33.132, "min": 28.563, "max": 42.354}, "docker": {"p50": 874.427, "p95": 938.287, "min": 849.245, "max": 943.23}}}, "npm": {"base_only": {"flashbake": {"p50": 948.389, "p95": 1002.592, "min": 933.109, "max": 1014.169}, "docker": {"p50": 1895.823, "p95": 1942.019, "min": 1837.422, "max": 1944.968}}, "warm": {"flashbake": {"p50": 33.43, "p95": 36.989, "min": 32.897, "max": 46.875}, "docker": {"p50": 889.758, "p95": 975.734, "min": 854.754, "max": 1047.075}}}}, "load": {"link": {"base_only": {"flashbake": {"p50": 123.041, "p95": 193.837, "min": 75.611, "max": 279.182}, "docker": {"p50": 445.973, "p95": 492.356, "min": 396.386, "max": 495.568}}, "warm": {"flashbake": {"p50": 27.2, "p95": 32.023, "min": 25.878, "max": 35.165}, "docker": {"p50": 250.435, "p95": 282.37, "min": 191.352, "max": 283.578}}}, "copy": {"base_only": {"flashbake": {"p50": 146.993, "p95": 182.711, "min": 122.821, "max": 222.261}, "docker": {"p50": 446.436, "p95": 490.338, "min": 367.52, "max": 520.727}}, "warm": {"flashbake": {"p50": 27.873, "p95": 32.729, "min": 26.107, "max": 32.834}, "docker": {"p50": 230.363, "p95": 270.572, "min": 183.426, "max": 290.825}}}, "mib": {"base_only": {"flashbake": {"p50": 138.772, "p95": 147.068, "min": 132.128, "max": 171.689}, "docker": {"p50": 371.747, "p95": 433.812, "min": 361.287, "max": 478.825}}, "warm": {"flashbake": {"p50": 27.704, "p95": 32.777, "min": 26.919, "max": 33.878}, "docker": {"p50": 179.41, "p95": 220.693, "min": 173.677, "max": 223.219}}}, "tree": {"base_only": {"flashbake": {"p50": 149.565, "p95": 172.819, "min": 145.389, "max": 179.763}, "docker": {"p50": 423.863, "p95": 506.199, "min": 407.395, "max": 581.642}}, "warm": {"flashbake": {"p50": 31.038, "p95": 33.942, "min": 29.592, "max": 34.763}, "docker": {"p50": 182.502, "p95": 203.665, "min": 177.073, "max": 210.209}}}, "run": {"base_only": {"flashbake": {"p50": 129.243, "p95": 142.062, "min": 124.795, "max": 164.749}, "docker": {"p50": 387.34, "p95": 406.318, "min": 375.787, "max": 411.301}}, "warm": {"flashbake": {"p50": 27.508, "p95": 32.134, "min": 25.95, "max": 32.22}, "docker": {"p50": 181.834, "p95": 226.226, "min": 173.777, "max": 230.625}}}, "multi": {"base_only": {"flashbake": {"p50": 163.935, "p95": 173.604, "min": 159.194, "max": 215.727}, "docker": {"p50": 626.447, "p95": 688.08, "min": 603.833, "max": 717.036}}, "warm": {"flashbake": {"p50": 28.63, "p95": 32.253, "min": 27.444, "max": 34.176}, "docker": {"p50": 194.838, "p95": 217.557, "min": 186.674, "max": 238.179}}}, "thirty": {"base_only": {"flashbake": {"p50": 659.5, "p95": 728.857, "min": 479.533, "max": 731.11}, "docker": {"p50": 2270.407, "p95": 2408.129, "min": 1700.433, "max": 2418.35}}, "warm": {"flashbake": {"p50": 39.442, "p95": 42.599, "min": 36.001, "max": 47.244}, "docker": {"p50": 244.755, "p95": 294.92, "min": 232.914, "max": 299.664}}}, "node": {"base_only": {"flashbake": {"p50": 612.136, "p95": 657.702, "min": 597.371, "max": 661.565}, "docker": {"p50": 751.3, "p95": 815.743, "min": 725.168, "max": 817.819}}, "warm": {"flashbake": {"p50": 29.706, "p95": 32.432, "min": 28.411, "max": 34.907}, "docker": {"p50": 205.195, "p95": 235.653, "min": 174.341, "max": 839.415}}}, "npm": {"base_only": {"flashbake": {"p50": 1020.14, "p95": 1038.677, "min": 995.742, "max": 1077.594}, "docker": {"p50": 1234.168, "p95": 1317.121, "min": 1198.092, "max": 1317.539}}, "warm": {"flashbake": {"p50": 34.088, "p95": 39.12, "min": 30.948, "max": 40.776}, "docker": {"p50": 213.916, "p95": 247.955, "min": 201.803, "max": 292.45}}}}, "docker-base": {"link": {"base_only": {"flashbake": {"p50": 153.214, "p95": 165.56, "min": 145.681, "max": 166.889}, "docker": {"p50": 349.781, "p95": 403.401, "min": 335.417, "max": 407.599}}, "warm": {"flashbake": {"p50": 26.731, "p95": 28.997, "min": 26.096, "max": 30.135}, "docker": {"p50": 183.022, "p95": 200.163, "min": 176.179, "max": 200.689}}}, "copy": {"base_only": {"flashbake": {"p50": 171.053, "p95": 185.738, "min": 158.876, "max": 189.017}, "docker": {"p50": 355.322, "p95": 404.464, "min": 339.21, "max": 415.781}}, "warm": {"flashbake": {"p50": 27.934, "p95": 30.31, "min": 26.184, "max": 32.081}, "docker": {"p50": 184.531, "p95": 200.34, "min": 175.243, "max": 229.793}}}, "mib": {"base_only": {"flashbake": {"p50": 196.384, "p95": 217.624, "min": 185.71, "max": 227.631}, "docker": {"p50": 376.38, "p95": 414.678, "min": 358.318, "max": 425.902}}, "warm": {"flashbake": {"p50": 28.509, "p95": 30.827, "min": 26.198, "max": 33.143}, "docker": {"p50": 185.711, "p95": 207.944, "min": 174.828, "max": 238.147}}}, "tree": {"base_only": {"flashbake": {"p50": 235.326, "p95": 289.831, "min": 191.696, "max": 495.614}, "docker": {"p50": 480.017, "p95": 523.854, "min": 412.288, "max": 798.779}}, "warm": {"flashbake": {"p50": 30.84, "p95": 36.527, "min": 29.466, "max": 38.079}, "docker": {"p50": 182.956, "p95": 905.634, "min": 156.213, "max": 1151.677}}}, "run": {"base_only": {"flashbake": {"p50": 166.983, "p95": 216.301, "min": 159.404, "max": 231.457}, "docker": {"p50": 388.956, "p95": 433.118, "min": 382.433, "max": 446.757}}, "warm": {"flashbake": {"p50": 27.885, "p95": 31.35, "min": 25.747, "max": 35.098}, "docker": {"p50": 183.505, "p95": 203.497, "min": 175.126, "max": 230.196}}}, "multi": {"base_only": {"flashbake": {"p50": 202.766, "p95": 220.943, "min": 197.87, "max": 227.019}, "docker": {"p50": 630.559, "p95": 658.157, "min": 608.794, "max": 669.823}}, "warm": {"flashbake": {"p50": 29.903, "p95": 34.93, "min": 28.317, "max": 38.035}, "docker": {"p50": 204.842, "p95": 215.603, "min": 189.978, "max": 228.611}}}, "thirty": {"base_only": {"flashbake": {"p50": 703.72, "p95": 772.214, "min": 691.741, "max": 782.459}, "docker": {"p50": 2256.968, "p95": 2396.463, "min": 2208.387, "max": 2400.328}}, "warm": {"flashbake": {"p50": 37.743, "p95": 41.413, "min": 36.302, "max": 41.892}, "docker": {"p50": 242.39, "p95": 265.999, "min": 230.792, "max": 277.801}}}, "node": {"base_only": {"flashbake": {"p50": 1099.427, "p95": 1629.668, "min": 966.258, "max": 1674.538}, "docker": {"p50": 790.33, "p95": 1070.274, "min": 614.755, "max": 1115.769}}, "warm": {"flashbake": {"p50": 29.982, "p95": 32.405, "min": 28.706, "max": 40.459}, "docker": {"p50": 208.132, "p95": 236.818, "min": 200.443, "max": 251.915}}}, "npm": {"base_only": {"flashbake": {"p50": 1429.652, "p95": 1548.301, "min": 1365.799, "max": 1558.917}, "docker": {"p50": 1217.412, "p95": 1257.974, "min": 1202.277, "max": 1259.89}}, "warm": {"flashbake": {"p50": 32.602, "p95": 34.645, "min": 31.635, "max": 34.828}, "docker": {"p50": 210.685, "p95": 227.943, "min": 185.021, "max": 242.829}}}}}, "docker": "29.10.2", "samples": 20, "cpus": 4, "cpu": "AMD Ryzen 7 5800X"};
+const byId=id=>document.getElementById(id);
+const fmt=new Intl.NumberFormat("fr-FR",{minimumFractionDigits:1,maximumFractionDigits:1,useGrouping:false});
+const ratioFmt=new Intl.NumberFormat("fr-FR",{minimumFractionDigits:2,maximumFractionDigits:2});
+const pct=ms=>(100*Math.log10(Math.max(1,Math.min(ms,5000)))/Math.log10(5000)).toFixed(3)+"%";
+const element=(kind,cls,text)=>{const e=document.createElement(kind);e.className=cls;if(text!==undefined)e.textContent=text;return e};
+function pos(cls,v,txt) {
+  const e=element("span",cls,txt);
+  e.style.setProperty("--x",pct(v));
+  return e
+}
+for(const v of [2,10,50,200,1000]) {
+  const cls=v===50?"axis mark":(v===10||v===200?"axis wide":"axis");
+  byId("ticks").append(pos(cls,v,String(v)));
+}
+const modeSelect=byId("mode"), stateSelect=byId("state");
+if(Object.keys(report.memory).length)modeSelect.add(new Option("Mémoire et extraction · Flashbake","memory"));
+function switchMode() {
+  const memory=modeSelect.value==="memory";
+  if(memory===Boolean(stateSelect.dataset.memory))return;
+  stateSelect.dataset.memory=memory?"yes":"";
+  byId("stateLabel").textContent=memory?"Comparaison":"État du cache";
+  const choices=memory?[["Plafond RAM","limit"],["Base extraite","ready"]]:[["Base seule","base_only"],["À chaud","warm"]];
+  stateSelect.replaceChildren(...choices.map(([label,value])=>new Option(label,value)));
+}
+function draw() {
+  switchMode();
+  const mode=byId("mode").value, state=byId("state").value, stat=byId("stat").value;
+  const memory=mode==="memory", ready=state==="ready";
+  const [lhs,rhs]=memory?(ready?["Prête","Auto"]:["Auto","64 Mio"]):["Flashbake","Docker"];
+  byId("left").textContent=lhs;
+  byId("right").textContent=rhs;
+  const ramNote=ready?
+    "La base « Prête » est déjà extraite et indexée par flashbake pull --unpack. Le mode « Auto » part des blobs compressés. Les deux recalculent toutes les étapes.":
+    "Seul le plafond des couches en mémoire change. Les deux builds repartent de la base compressée, recalculent toutes les étapes et écrivent une archive OCI.";
+  const note=memory?ramNote:state==="base_only" ? report.modes[mode][1] :
+    (mode==="oci"?"L’archive OCI complète est réécrite à chaque build.":"Les deux moteurs ont déjà produit et chargé l’image dans Docker.")+" Le Dockerfile et son contexte restent identiques.";
+  byId("note").textContent=note;
+  const rows=byId("rows");
+  rows.replaceChildren();
+  for(const [key,name] of Object.entries(report.cases)) {
+    if(memory&&!report.memory[key])continue;
+    const s=memory?report.memory[key]:report.data[mode][key][state];
+    const a=s[memory?(ready?"unpacked":"auto"):"flashbake"][stat];
+    const b=s[memory?(ready?"auto":"64_mib"):"docker"][stat];
+    const row=element("div","table row"), plot=element("div","plot");
+    if(Math.abs(Math.log(a/b)) < (innerWidth < 580 ? 0.63 : 0.31))row.classList.add("near");
+    const ratio=(b/a<2?ratioFmt:fmt).format(b/a)+"×";
+    row.title=name+" · "+lhs+" "+fmt.format(a)+" ms · "+rhs+" "+fmt.format(b)+" ms · "+rhs+" / "+lhs+" "+ratio;
+    row.setAttribute("aria-label",row.title);
+    plot.setAttribute("aria-hidden","true");
+    for(const v of [2,10,50,200,1000])plot.append(pos(v===50?"guide":"tick",v));
+    const connector=element("i","segment");
+    connector.style.setProperty("--lo",pct(Math.min(a,b)));
+    connector.style.setProperty("--hi",pct(Math.max(a,b)));
+    plot.append(connector,pos("dot",a),pos("dot dk",b));
+    row.append(element("div","case",name),plot,element("div","value",fmt.format(a)),element("div","value",fmt.format(b)),element("div","value ratio",ratio));
+    rows.append(row);
+  }
+  byId("hardware").textContent="Linux amd64 · "+report.cpu+" · "+report.cpus+" vCPU · "+(memory?"Flashbake seul":"Docker "+report.docker)+" · "+report.samples+" mesures par cas et par "+(memory?"réglage":"moteur");
+  byId("scope").textContent=(memory?"Chaque commande écrit une archive OCI gzip.":"Alpine 3.22 pour les sept premiers cas, node:24-alpine pour les autres.")+(innerWidth>=580?" Le facteur correspond au rapport "+rhs+" / "+lhs+".":"");
+  const node=report.memory.node;
+  byId("allocation").textContent=!memory?"":ready?
+    "Sur Node, la préparation hors ligne de la base prend "+fmt.format(node.prepare[stat])+" ms en plus, une fois. Le graphique mesure seulement les builds qui suivent.":
+    "Sur Node, le tmpfs utilise en médiane "+fmt.format(node.auto.mib)+" Mio sur "+fmt.format(node.auto.limit)+" Mio autorisés en mode automatique. Passage sur disque dans "+node.auto.disk+" builds sur "+report.samples+", contre "+node["64_mib"].disk+" avec 64 Mio.";
+}
+for(const s of document.querySelectorAll("select"))s.addEventListener("change",draw);
+window.addEventListener("resize",draw);
+draw();
+</script>
+</body>
+</html>

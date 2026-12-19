@@ -1,0 +1,11 @@
+{
+  "name": "flashbake-demo",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "demo": "file:vendor/demo"
+  }
+}

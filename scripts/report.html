@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flashbake et Docker BuildKit sur Linux amd64</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --ink: var(--foreground, light-dark(#19202a, #edf0f3));
+  --subtle: var(--muted-foreground, light-dark(#576473, #b0b9c3));
+  --line: var(--border, light-dark(#dce1e6, #343941));
+  --rv: var(--chart-2, light-dark(#007766, #58dfc4));
+  --dk: var(--chart-1, light-dark(#285fab, #83baff));
+  --dot: var(--foreground, light-dark(#293543, #dce5ed));
+  --face: var(--font-sans, system-ui, sans-serif);
+  --dim: var(--secondary, light-dark(#f0f3f6, #272c31));
+}
+* {box-sizing:border-box}
+body {font:13px/1.45 var(--face);color:var(--ink);margin:0 auto;max-width:780px;font-variant-numeric:tabular-nums}
+.controls {display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:10px}
+label {flex:1;display:grid;gap:4px;font-size:12px;color:var(--subtle)}
+label:first-child {flex:2}
+select {width:100%;min-width:0;font:inherit;font-size:13px;font-weight:550;padding:7px 6px;border-radius:var(--radius,7px);color:var(--ink);border:1px solid var(--line);background:transparent}
+select:focus-visible {outline:2px solid var(--ring, var(--rv))}
+option {background:var(--popover, Canvas);color:var(--ink)}
+p{margin:0}
+#note {margin:8px 0 15px;min-height:38px;line-height:1.5}
+.table {display:grid;grid-template-columns: minmax(112px, 1fr) minmax(155px,2.4fr) minmax(54px, .55fr) minmax(60px,.6fr) minmax(54px,.5fr);column-gap:12px;align-items:center}
+.row {border-top:1px solid var(--line);height:44px}
+.head {height:28px;color:var(--subtle);font-size:12px}
+.case {font-size:13px;font-weight:530;line-height:1.18}
+.plot {position:relative;height:100%}
+.tick, .guide {height:100%;position:absolute;top:0;left:var(--x);border-left:1px solid var(--line)}
+.guide {border-left:1px dashed var(--dot);opacity:.65}
+.axis {position:absolute;bottom:4px;font-size:11px;color:var(--subtle);left:var(--x);transform:translateX(-50%);white-space:nowrap}
+.axis.mark {font-weight:600;color:var(--ink)}
+.segment {position:absolute;top:calc(50% - 1px);left:var(--lo);width:calc(var(--hi) - var(--lo));height:2px;background:var(--subtle);opacity:.55}
+.dot {position:absolute;left:var(--x);top:50%;width:10px;height:10px;transform:translate(-50%,-50%);border-radius:50%;background:var(--rv)}
+.dot.dk {border-radius:2px;background:var(--dk);transform:translate(-50%,-50%) rotate(45deg);width:9px;height:9px}
+.near .dot {top:calc(50% - 6px)}
+.near .dot.dk {top:calc(50% + 6px)}
+.near .segment {display:none}
+.value {text-align:right;font-size:13px;white-space:nowrap}
+.head .value {font-weight:570;font-size:12px}
+.key:before {display:inline-block;width:8px;height:8px;margin-right:5px;border-radius:50%;content:"";background:var(--rv)}
+.key.dk:before {background:var(--dk);border-radius:1px;transform:rotate(45deg)}
+.ratio {font-weight:630}
+.meta {color:var(--subtle);border-top:1px solid var(--line);padding-top:10px;font-size:12px;line-height:1.55}
+#allocation {margin:14px 0 0;line-height:1.5}
+#allocation:empty {display:none}
+.unit {display:flex;gap:10px;justify-content:space-between;font-size:11px;color:var(--subtle);margin-bottom:2px}
+@media (max-width:580px) {
+  label:first-child {flex: auto;width:100%}
+  label {flex:1}
+  #note {font-size:12px;min-height:54px;margin-bottom:10px}
+  .table {grid-template-columns: 90px minmax(80px,1fr) 48px 52px;column-gap:7px}
+  .case,.value,.head .value {font-size:12px}
+  .head {font-size:11px}
+  .ratio,.wide {display:none}
+  .dot {width:8px;height:8px}
+  .dot.dk {height:7px;width:7px}
+  .key:before {height:6px;width:6px;margin-right:3px}
+  .meta {font-size:11px}
+  .unit {font-size:11px}
+}
+</style>
+</head>
+<body>
+<main>
+  <div class="controls">
+    <label>Mesure et sortie
+      <select id="mode">
+        <option value="oci">Archive OCI gzip</option>
+        <option value="load">Image dans Docker · deux caches</option>
+        <option value="docker-base">Image dans Docker · base Docker seule</option>
+      </select>
+    </label>
+    <label><span id="stateLabel">État du cache</span>
+      <select id="state">
+        <option value="base_only">Base seule</option>
+        <option value="warm">À chaud</option>
+      </select>
+    </label>
+    <label>Statistique
+      <select id="stat">
+        <option value="p50">Médiane</option>
+        <option value="p95">95ᵉ centile</option>
+      </select>
+    </label>
+  </div>
+  <p id="note" aria-live="polite"></p>
+  <div class="unit"><span id="unit"></span><span id="threshold"></span></div>
+  <div class="table head">
+    <div>Scénario</div>
+    <div class="plot" id="ticks"></div>
+    <div class="value key" id="left">Flashbake</div><div class="value key dk" id="right">Docker</div><div class="value ratio">Facteur</div>
+  </div>
+  <section id="rows" aria-live="polite" aria-label="Temps par scénario"></section>
+  <footer class="meta"><div id="hardware"></div><div id="scope"></div></footer>
+  <p id="allocation"></p>
+</main>
+<script>
+const report=__FLASHBAKE_DATA__;
+const byId=id=>document.getElementById(id);
+const fmt=new Intl.NumberFormat("fr-FR",{minimumFractionDigits:1,maximumFractionDigits:1,useGrouping:false});
+const ratioFmt=new Intl.NumberFormat("fr-FR",{minimumFractionDigits:2,maximumFractionDigits:2});
+const peakMax=Math.max(1,...Object.values(report.memory).flatMap(row=>Object.values(row).map(item=>item.peak?.p95||0)));
+const peakStep=Math.ceil(peakMax/60)*10;
+const pct=value=>(byId("mode").value==="peaks"?100*value/(6*peakStep):100*Math.log10(Math.max(1,Math.min(value,5000)))/Math.log10(5000)).toFixed(3)+"%";
+const element=(kind,cls,text)=>{const e=document.createElement(kind);e.className=cls;if(text!==undefined)e.textContent=text;return e};
+function pos(cls,v,txt) {
+  const e=element("span",cls,txt);
+  e.style.setProperty("--x",pct(v));
+  return e
+}
+const modeSelect=byId("mode"), stateSelect=byId("state");
+if(Object.keys(report.memory).length){
+  modeSelect.add(new Option("Temps selon la RAM · Flashbake","memory"));
+  if(report.memory.node.auto.peak)modeSelect.add(new Option("Pic de mémoire · Flashbake","peaks"));
+}
+function switchMode() {
+  const memory=["memory","peaks"].includes(modeSelect.value);
+  if(memory===Boolean(stateSelect.dataset.memory))return;
+  stateSelect.dataset.memory=memory?"yes":"";
+  byId("stateLabel").textContent=memory?"Comparaison":"État du cache";
+  const choices=memory?[["Auto et 64 Mio","limit"],["Auto et disque","disk"],["Base prête et auto","ready"]]:[["Base seule","base_only"],["À chaud","warm"]];
+  stateSelect.replaceChildren(...choices.map(([label,value])=>new Option(label,value)));
+}
+function draw() {
+  switchMode();
+  const mode=byId("mode").value, state=byId("state").value, stat=byId("stat").value;
+  const peaks=mode==="peaks", memory=mode==="memory"||peaks, ready=state==="ready", disk=state==="disk";
+  const [lhs,rhs]=memory?(ready?["Prête","Auto"]:["Auto",disk?"Disque":"64 Mio"]):["Flashbake","Docker"];
+  const unit=peaks?" Mio":" ms";
+  byId("unit").textContent=peaks?"Pic en Mio · échelle linéaire":"Durées en ms · échelle logarithmique";
+  byId("threshold").textContent=peaks?"Cgroup v2 · memory.peak":"Seuil de 50 ms";
+  byId("ticks").replaceChildren();
+  const ticks=peaks?[0,1,2,3,4,5].map(i=>i*peakStep):[2,10,50,200,1000];
+  for(const [i,v] of ticks.entries()) {
+    const cls=v===50&&!peaks?"axis mark":(i%2?"axis wide":"axis");
+    byId("ticks").append(pos(cls,v,String(v)));
+  }
+  byId("left").textContent=lhs;
+  byId("right").textContent=rhs;
+  const ramNote=ready?
+    "La base « Prête » est déjà extraite et indexée par flashbake pull --unpack. Le mode « Auto » part des blobs compressés. Les deux recalculent toutes les étapes.":
+    (disk?"Le mode « Disque » désactive le tmpfs des couches.":"Seul le plafond du tmpfs change.")+" Les deux builds repartent de la base compressée et recalculent toutes les étapes.";
+  const note=memory?ramNote:state==="base_only" ? report.modes[mode][1] :
+    (mode==="oci"?"L’archive OCI complète est réécrite à chaque build.":"Les deux moteurs ont déjà produit et chargé l’image dans Docker.")+" Le Dockerfile et son contexte restent identiques.";
+  byId("note").textContent=note;
+  const rows=byId("rows");
+  rows.setAttribute("aria-label",peaks?"Pics de mémoire par scénario":"Temps par scénario");
+  rows.replaceChildren();
+  for(const [key,name] of Object.entries(report.cases)) {
+    if(memory&&!report.memory[key])continue;
+    const s=memory?report.memory[key]:report.data[mode][key][state];
+    const metric=series=>(peaks?series.peak:series)[stat];
+    const a=metric(s[memory?(ready?"unpacked":"auto"):"flashbake"]);
+    const b=metric(s[memory?(ready?"auto":disk?"disk":"64_mib"):"docker"]);
+    const row=element("div","table row"), plot=element("div","plot");
+    const close=Math.abs(parseFloat(pct(a))-parseFloat(pct(b))) < (innerWidth < 580 ? 8 : 4);
+    if(close)row.classList.add("near");
+    const ratio=(b/a<2?ratioFmt:fmt).format(b/a)+"×";
+    row.title=name+" · "+lhs+" "+fmt.format(a)+unit+" · "+rhs+" "+fmt.format(b)+unit+" · "+rhs+" / "+lhs+" "+ratio;
+    row.setAttribute("aria-label",row.title);
+    plot.setAttribute("aria-hidden","true");
+    for(const v of ticks)plot.append(pos(v===50&&!peaks?"guide":"tick",v));
+    const connector=element("i","segment");
+    connector.style.setProperty("--lo",pct(Math.min(a,b)));
+    connector.style.setProperty("--hi",pct(Math.max(a,b)));
+    plot.append(connector,pos("dot",a),pos("dot dk",b));
+    row.append(element("div","case",name),plot,element("div","value",fmt.format(a)),element("div","value",fmt.format(b)),element("div","value ratio",ratio));
+    rows.append(row);
+  }
+  byId("hardware").textContent="Linux amd64 · "+report.cpu+" · "+report.cpus+" vCPU · "+(memory?"Flashbake seul":"Docker "+report.docker)+" · "+report.samples+" mesures par cas et par "+(memory?"réglage":"moteur");
+  byId("scope").textContent=(memory?"Chaque commande écrit une archive OCI gzip.":"Alpine 3.22 pour les sept premiers cas, node:24-alpine pour les autres.")+(innerWidth>=580?" Le facteur correspond au rapport "+rhs+" / "+lhs+".":"");
+  const node=report.memory.node;
+  byId("allocation").textContent=!memory?"":peaks?
+    "Le pic inclut les nouvelles allocations du lanceur, de Flashbake et des RUN, le tmpfs et les pages de fichiers imputées au build. Même sur disque, les écritures peuvent occuper de la RAM. La préparation de la base est exclue.":ready?
+    "Sur Node, la préparation hors ligne de la base prend "+fmt.format(node.prepare[stat])+" ms en plus, une fois. Le graphique mesure seulement les builds qui suivent.":
+    "Sur Node, le tmpfs utilise en médiane "+fmt.format(node.auto.mib)+" Mio sur "+fmt.format(node.auto.limit)+" Mio autorisés en mode automatique. Passage sur disque dans "+node.auto.disk+" builds sur "+report.samples+", contre "+node[disk?"disk":"64_mib"].disk+(disk?" sans tmpfs.":" avec 64 Mio.");
+}
+for(const s of document.querySelectorAll("select"))s.addEventListener("change",draw);
+window.addEventListener("resize",draw);
+draw();
+</script>
+</body>
+</html>
