@@ -1,24 +1,60 @@
+mod add;
+mod archive;
+mod attest;
+mod bundle;
+mod cache;
+mod checks;
 mod cli;
 mod compat;
 mod context;
 mod docker;
+mod encoding;
 mod frontend;
+mod gc;
+mod metadata;
 mod mounts;
 mod output;
+mod permissions;
+mod platform;
 mod registry;
+mod registry_config;
+mod resources;
 mod rootfs;
 mod runtime;
+mod sources;
+mod stargz;
 mod store;
+mod syntax;
 mod timing;
 mod vars;
+mod winlayers;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use cli::{Action, Cli};
+use platform::Platform;
 use std::{env, fs, io, os::unix::process::CommandExt, path::Path, process::Command};
 use store::Store;
 
 fn main() -> Result<()> {
+    match run() {
+        Err(err) if cli::raw_json() => {
+            let error = format!("{err:#}");
+            let digest = format!("sha256:{}", store::hash(&error));
+            cli::vertex(
+                &digest,
+                "build failed",
+                &jiff::Timestamp::now().to_string(),
+                true,
+                Some(&error),
+            );
+            std::process::exit(1)
+        }
+        result => result,
+    }
+}
+
+fn run() -> Result<()> {
     let mut args: Vec<_> = env::args().collect();
     let shim = Path::new(&args[0])
         .file_name()
@@ -54,6 +90,14 @@ fn main() -> Result<()> {
         "FLASHBAKE_ENGINE must be auto, native or buildkit"
     );
     let build = args.get(1).is_some_and(|s| s == "build");
+    if build {
+        cli::set_raw_json(
+            args.iter().any(|a| a == "--progress=rawjson")
+                || args
+                    .windows(2)
+                    .any(|p| p[0] == "--progress" && p[1] == "rawjson"),
+        );
+    }
     if build && engine == "buildkit" {
         return compat::build(&args[2..], "FLASHBAKE_ENGINE=buildkit", None);
     }
@@ -70,43 +114,32 @@ fn main() -> Result<()> {
         {
             return compat::build(&args[2..], "extended build options", None);
         }
+        Err(e) if cli::raw_json() && e.use_stderr() => return Err(e.into()),
         Err(e) => e.exit(),
     };
     match cli.command {
         Action::Build(mut opts) => {
+            cli::set_raw_json(opts.progress == "rawjson");
             let _elapsed = timing::start("build");
             opts.docker_source = docker_source;
-            if opts.platform.is_none() {
-                opts.platform = env::var("DOCKER_DEFAULT_PLATFORM")
+            opts.proxies = docker::proxy_args(&opts.args());
+            let platform = if opts.platform.is_empty() {
+                env::var("DOCKER_DEFAULT_PLATFORM")
                     .ok()
-                    .filter(|s| !s.is_empty());
-            }
-            let raw = &args[2..];
-            if opts.context == Path::new("-")
-                || opts.context.to_string_lossy().contains("://")
-                || opts.context.to_string_lossy().starts_with("git@")
-            {
-                return compat::build(raw, "stdin or remote build context", None);
-            }
-            let file = opts.file.clone().unwrap_or_else(|| {
-                let p = opts.context.join("Dockerfile");
-                if !p.exists() && opts.context.join("dockerfile").exists() {
-                    opts.context.join("dockerfile")
-                } else {
-                    p
-                }
-            });
-            let stdin = if file == Path::new("-") {
-                let mut temp = tempfile::NamedTempFile::new()?;
-                io::copy(&mut io::stdin().lock(), &mut temp)?;
-                Some(temp)
+                    .filter(|s| !s.is_empty())
             } else {
-                None
+                Some(opts.platform.join(","))
             };
-            let input = stdin.as_ref().map(|t| t.path());
-            let text = fs::read_to_string(input.unwrap_or(&file))
-                .with_context(|| format!("reading {}", file.display()))?;
+            let raw = &args[2..];
+            let store = Store::open()?;
+            let inputs = sources::Inputs::prepare(&store, &mut opts)?;
+            let input = inputs.stdin();
+            let text = fs::read_to_string(&inputs.file)
+                .with_context(|| format!("reading {}", inputs.file.display()))?;
             let text = text.trim_start_matches('\u{feff}');
+            let adapted = syntax::adapter(text)?;
+            let normalized = syntax::normalize(adapted.unwrap_or_else(|| text.to_owned()))?;
+            let text = normalized.as_str();
             let dockerfile = match parse_dockerfile::parse(text) {
                 Ok(f) => f,
                 Err(_) if engine == "auto" => {
@@ -117,20 +150,37 @@ fn main() -> Result<()> {
             if let Some(reason) = frontend::compatibility(&dockerfile, &opts) {
                 return compat::build(raw, reason, input);
             }
-            output::names(&opts)?;
+            let ignore = context::Ignore::load(&opts.context, &inputs.file)?;
+            let files = context::ContextFiles {
+                root: &opts.context,
+                source_catalog: inputs.metadata(&opts.context),
+                ignore: &ignore,
+                store: &store,
+            };
+            if checks::evaluate(&dockerfile, text, &opts, &files)? {
+                return Ok(());
+            }
+            output::validate(&opts)?;
             ensure!(
                 !opts.pull || !cli::offline(),
                 "--pull conflicts with FLASHBAKE_OFFLINE=1"
             );
-            let store = Store::open()?;
-            let image = match frontend::build(&store, &opts, &dockerfile, &file) {
-                Err(e) if e.is::<frontend::InheritedOnBuild>() => {
-                    return compat::build(raw, "inherited ONBUILD", input);
-                }
-                result => result?,
-            };
+            let platforms = Platform::list(platform.as_deref())?;
+            resources::Resources::parse(&opts, "sandbox", &[])?;
+            mounts::Inputs::load(&opts, &[])?;
+            let cache = cache::Plan::prepare(&store, &opts)?;
+            let mut images =
+                match frontend::build(files, &opts, &dockerfile, &inputs, &platforms, text) {
+                    Err(ref e)
+                        if let Some(reason) = e.downcast_ref::<frontend::RequiresBuildkit>() =>
+                    {
+                        return compat::build(raw, reason.0, input);
+                    }
+                    result => result?,
+                };
             let _export = timing::start("publish");
-            output::publish(&store, &image, &opts)?;
+            cache.publish(&store, &mut images, &opts)?;
+            output::publish(&store, &images, &opts)?;
         }
         Action::Pull {
             image,
@@ -138,33 +188,36 @@ fn main() -> Result<()> {
             unpack,
             no_unpack,
         } => {
-            let unpack = unpack || (cfg!(target_os = "linux") && !no_unpack);
+            let requested = (!platform.is_empty()).then(|| platform.join(","));
+            let platforms = Platform::list(requested.as_deref())?;
             ensure!(
-                !unpack || cfg!(target_os = "linux"),
-                "pull --unpack requires Linux"
+                !unpack || (cfg!(target_os = "linux") && platforms.iter().all(|p| p.os == "linux")),
+                "pull --unpack requires Linux images on a Linux host"
             );
             let store = Store::open()?;
-            let arch = registry::arch(platform.as_deref())?;
             let executor = runtime::Executor::default();
-            let base = registry::base(
-                &store,
-                &image,
-                arch,
-                !cli::offline(),
-                cli::offline(),
-                false,
-                unpack.then_some(&executor),
-            )?;
-            #[cfg(target_os = "linux")]
-            if unpack {
-                executor.unpack(&store, &base).context(
-                    "preparing the base filesystem (use pull --no-unpack for blobs only)",
+            for platform in platforms {
+                let unpack = cfg!(target_os = "linux") && platform.os == "linux" && !no_unpack;
+                let base = registry::base(
+                    &store,
+                    &image,
+                    &platform,
+                    !cli::offline(),
+                    cli::offline(),
+                    false,
+                    unpack.then_some(&executor),
                 )?;
+                #[cfg(target_os = "linux")]
+                if unpack {
+                    executor.unpack(&store, &base).context(
+                        "preparing the base filesystem (use pull --no-unpack for blobs only)",
+                    )?;
+                }
+                cli::line(format_args!(
+                    "{image} {platform} ({} layers)",
+                    base.layers.len()
+                ))?;
             }
-            cli::line(format_args!(
-                "{image} linux/{arch} ({} layers)",
-                base.layers.len()
-            ))?;
         }
         Action::Load {
             input,
@@ -172,52 +225,91 @@ fn main() -> Result<()> {
             platform,
         } => {
             let store = Store::open()?;
-            let name = registry::tag(&tag)?;
-            let arch = platform
+            let platform = platform
                 .as_deref()
-                .map(|p| registry::arch(Some(p)))
+                .map(str::parse::<Platform>)
                 .transpose()?;
-            let built = if let Some(path) = input {
-                store.import_oci(fs::File::open(path)?, arch)?
-            } else {
-                store.import_oci(io::stdin().lock(), arch)?
+            let mut groups = match input {
+                Some(path) if path != Path::new("-") => {
+                    store.import(fs::File::open(path)?, platform.as_ref())?
+                }
+                _ => store.import(io::stdin().lock(), platform.as_ref())?,
             };
-            store.tag(&built.config.digest, &built)?;
-            store.tag(&name, &built)?;
-            cli::line(format_args!("{} {name}", built.manifest.digest))?;
+            if let Some(tag) = tag {
+                let name = registry::tag(&tag)?;
+                let bundle = archive::only(groups)?;
+                groups = vec![bundle::Named {
+                    names: vec![name],
+                    bundle,
+                }];
+            }
+            for group in groups {
+                group.bundle.publish(&store, &group.names)?;
+                cli::line(format_args!(
+                    "{} {}",
+                    group.bundle.id(),
+                    group.names.join(", ")
+                ))?;
+            }
         }
-        Action::Push { image } => {
+        Action::Push {
+            image,
+            oci_mediatypes,
+            push_by_digest,
+        } => {
             ensure!(!cli::offline(), "cannot push in offline mode");
             let store = Store::open()?;
             let name = registry::tag(&image)?;
-            let built = registry::local(&store, &name)?.context("unknown local image")?;
-            registry::push(&store, &name, &built.commit(&store)?)?;
+            let mut bundle = store.local(&name)?.context("unknown local image")?;
+            if let Some(oci) = oci_mediatypes {
+                bundle = encoding::media_types(&store, &bundle, oci)?;
+            }
+            registry::push(&store, &name, &bundle, push_by_digest)?;
         }
-        Action::Inspect { image } => {
+        Action::Inspect { image, platform } => {
             let store = Store::open()?;
             let name = registry::local_name(&image)?;
-            let built = registry::local(&store, &name)?.context("unknown local image")?;
-            cli::line(format_args!(
-                "{}",
-                serde_json::to_string_pretty(&built.config)?
-            ))?;
+            let bundle = store.local(&name)?.context("unknown local image")?;
+            let obj = if let Some(platform) = platform {
+                bundle
+                    .select(&store, &platform.parse()?)?
+                    .context("platform not found")?
+                    .image(&store)?
+                    .config
+            } else if bundle.indexes.is_empty() {
+                bundle.manifests[0].image(&store)?.config
+            } else {
+                serde_json::from_slice(&store.read(&bundle.root)?)?
+            };
+            cli::line(format_args!("{}", serde_json::to_string_pretty(&obj)?))?;
         }
-        Action::Save { image, output } => {
+        Action::Prune { all, dry_run } => gc::prune(all, dry_run)?,
+        Action::Save { images, output } => {
             let store = Store::open()?;
-            let name = registry::local_name(&image)?;
-            let built = registry::local(&store, &name)?.context("unknown local image")?;
-            let committed = built.commit(&store)?;
-            output::write_to(output.as_deref().unwrap_or(Path::new("-")), |out| {
-                let tags = if store::hex_digest(&name).is_ok() {
+            let mut groups = vec![];
+            for image in images {
+                let name = registry::local_name(&image)?;
+                let bundle = store
+                    .local(&name)?
+                    .with_context(|| format!("unknown local image {image}"))?;
+                let names = if store::hex_digest(&name).is_ok() {
                     vec![]
                 } else {
                     vec![name]
                 };
-                output::archive(&store, &committed, &tags, true, out)
+                groups.push(bundle::Named { bundle, names });
+            }
+            output::write_to(output.as_deref().unwrap_or(Path::new("-")), |out| {
+                output::archive(&store, &groups, true, 0, out)
             })?;
         }
         #[cfg(target_os = "linux")]
-        Action::Run { dir } => runtime::worker(&dir)?,
+        Action::Worker => runtime::remote::serve()?,
+        #[cfg(target_os = "linux")]
+        Action::Run { dir, raw_json } => {
+            cli::set_raw_json(raw_json);
+            runtime::worker(&dir)?;
+        }
     }
     Ok(())
 }

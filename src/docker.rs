@@ -1,7 +1,10 @@
 //! Optional transport for a Docker-compatible local image store.
 //! The native solver doesn't need Docker. Use a Unix socket for local
 //! imports and keep the real CLI's context and TLS handling for other hosts.
-use crate::store::{Committed, Store};
+use crate::{
+    bundle::Named,
+    store::{Committed, Store},
+};
 use anyhow::{Context, Result, bail, ensure};
 use reqwest::{
     StatusCode,
@@ -82,6 +85,42 @@ pub fn binary() -> Result<PathBuf> {
         }
     }
     bail!("Docker CLI not found. Use an OCI output or the Flashbake store without --load")
+}
+
+/// Docker CLI proxy defaults are implicit build arguments, never image ENV.
+/// Only read the proxy section. Other credentials are handled by the registry
+/// client and must not enter the build command or its history.
+pub fn proxy_args(supplied: &crate::vars::Vars) -> crate::vars::Vars {
+    let dir = env::var_os("DOCKER_CONFIG")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|h| PathBuf::from(h).join(".docker")));
+    let config = dir
+        .and_then(|p| fs::read(p.join("config.json")).ok())
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .unwrap_or_default();
+    let proxies = &config["proxies"];
+    let host = env::var("DOCKER_HOST").unwrap_or_else(|_| "unix:///var/run/docker.sock".into());
+    let defaults = proxies.get(&host).unwrap_or(&proxies["default"]);
+    let mut args = crate::vars::Vars::new();
+    for (field, name) in [
+        ("httpProxy", "HTTP_PROXY"),
+        ("httpsProxy", "HTTPS_PROXY"),
+        ("noProxy", "NO_PROXY"),
+        ("ftpProxy", "FTP_PROXY"),
+        ("allProxy", "ALL_PROXY"),
+    ] {
+        let value = supplied
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+            .or_else(|| defaults[field].as_str());
+        if let Some(value) = value {
+            for key in [name.to_owned(), name.to_ascii_lowercase()] {
+                args.insert(key, value.to_owned());
+            }
+        }
+    }
+    args
 }
 
 fn custom_context() -> bool {
@@ -190,24 +229,26 @@ impl Engine {
         &self,
         store: &Store,
         name: &str,
-        arch: &str,
+        platform: &crate::platform::Platform,
         prefetch: Option<&crate::runtime::Executor>,
     ) -> Result<Option<Committed>> {
         let _elapsed = crate::timing::start("Docker base transfer");
         let import = |input: &mut dyn io::Read| -> Result<_> {
             #[cfg(target_os = "linux")]
             if let Some(executor) = prefetch {
-                return store.import_with(input, Some(arch), |d, src, dest| {
-                    executor.stream_blob(store, d, src, dest)
-                });
+                return crate::archive::selected(store.import_with(
+                    input,
+                    Some(platform),
+                    |d, src, dest| executor.stream_blob(store, d, src, dest),
+                )?);
             }
             #[cfg(not(target_os = "linux"))]
             let _ = prefetch;
-            store.import_oci(input, Some(arch))
+            crate::archive::selected(store.import(input, Some(platform))?)
         };
         match self {
             Self::Socket(client, prefix) => {
-                let platform = serde_json::json!({"os":"linux","architecture":arch}).to_string();
+                let platform = serde_json::to_string(platform)?;
                 let response = client
                     .get(format!("{prefix}/{name}/get"))
                     .query(&[("platform", platform)])
@@ -219,13 +260,7 @@ impl Engine {
             }
             Self::Cli(bin) => {
                 let mut process = Command::new(bin)
-                    .args([
-                        "image",
-                        "save",
-                        "--platform",
-                        &format!("linux/{arch}"),
-                        name,
-                    ])
+                    .args(["image", "save", "--platform", &platform.to_string(), name])
                     .stdout(Stdio::piped())
                     .spawn()?;
                 let result = import(&mut process.stdout.take().context("missing Docker stdout")?);
@@ -237,16 +272,16 @@ impl Engine {
         }
     }
 
-    fn import(
-        &self,
-        store: &Store,
-        image: &Committed,
-        tags: &[String],
-        omit_prefix: usize,
-    ) -> Result<()> {
+    fn import(&self, store: &Store, group: &Named, omit_prefix: usize) -> Result<()> {
         let write = |stream: &mut dyn Write| -> Result<()> {
             let mut out = BufWriter::with_capacity(256 * 1024, stream);
-            crate::output::write_archive(store, image, tags, true, omit_prefix, &mut out)?;
+            crate::output::archive(
+                store,
+                std::slice::from_ref(group),
+                true,
+                omit_prefix,
+                &mut out,
+            )?;
             out.flush()?;
             Ok(())
         };
@@ -286,10 +321,12 @@ impl Engine {
         }
     }
 
-    fn loaded_id(&self, image: &Committed, tags: &[String]) -> Result<Option<String>> {
-        let matches = |s: &str| s == image.manifest.digest || s == image.config.digest;
+    fn loaded_id(&self, group: &Named) -> Result<Option<String>> {
+        let tags = &group.names;
+        let image = &group.bundle;
+        let matches = |s: &str| s == image.root.digest || s == image.id();
         if tags.is_empty() {
-            for id in [&image.manifest.digest, &image.config.digest] {
+            for id in [&image.root.digest, image.id()] {
                 if let Some(found) = self.inspect(id)?.filter(|s| matches(s)) {
                     return Ok(Some(found));
                 }
@@ -310,13 +347,7 @@ impl Engine {
     }
 }
 
-pub fn load(
-    store: &Store,
-    image: &Committed,
-    tags: &[String],
-    confirmed: usize,
-    need_id: bool,
-) -> Result<String> {
+pub fn load(store: &Store, group: &Named, confirmed: usize, need_id: bool) -> Result<String> {
     let engine = Engine::open()?;
     // A previous Flashbake tag is just a hint. Check the real engine before
     // skipping an import, as another tool may have replaced that tag.
@@ -324,11 +355,14 @@ pub fn load(
         .root
         .join("images")
         .join(crate::store::hash(
-            tags.first().unwrap_or(&image.config.digest),
+            group
+                .names
+                .first()
+                .map_or_else(|| group.bundle.id(), String::as_str),
         ))
         .join("index.json")
         .is_file()
-        && let Some(id) = engine.loaded_id(image, tags)?
+        && let Some(id) = engine.loaded_id(group)?
     {
         return Ok(id);
     }
@@ -339,18 +373,18 @@ pub fn load(
         let _elapsed = crate::timing::start("Docker incremental import");
         // The base can disappear between the probe and the load. Retry
         // only the import with the complete stream, never the Dockerfile.
-        if engine.import(store, image, tags, confirmed).is_ok()
-            && let Some(id) = engine.loaded_id(image, tags)?
+        if engine.import(store, group, confirmed).is_ok()
+            && let Some(id) = engine.loaded_id(group)?
         {
             return Ok(id);
         }
     }
     let _elapsed = crate::timing::start("Docker full import");
-    engine.import(store, image, tags, 0)?;
+    engine.import(store, group, 0)?;
     if need_id {
         return engine
-            .loaded_id(image, tags)?
+            .loaded_id(group)?
             .context("Docker did not expose the expected image ID after import");
     }
-    Ok(image.manifest.digest.clone())
+    Ok(group.bundle.root.digest.clone())
 }

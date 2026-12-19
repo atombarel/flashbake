@@ -11,21 +11,35 @@ strip = "symbols"
 
 [dependencies]
 anyhow = "1.0.105"
+base64 = "0.22"
+bzip2 = "0.6"
 clap = { version = "4.6.10", features = ["derive"] }
 docker_credential = "1.4.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-ng"] }
 globset = "0.4.22"
 hex = "0.4.3"
+http = "1"
 humantime = "2.4.0"
+jiff = { version = "1", default-features = false, features = ["std"] }
+lzma-rust2 = { version = "0.26.1", default-features = false, features = ["std", "xz"] }
 nix = { version = "0.32.0", features = ["mount", "fs", "user", "sched", "signal"] }
 oci-client = { version = "0.20.0", default-features = false, features = ["blocking", "rustls-tls"] }
 parse-dockerfile = { version = "0.1.9", default-features = false }
+regex = "1"
 reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "query"] }
+rusty-s3 = { version = "0.12", default-features = false, features = ["rustcrypto"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha1 = "0.11"
 sha2 = "0.11.3"
 tar = "0.4.47"
 tempfile = "3.27.0"
+tower = { version = "0.5", features = ["util"], default-features = false }
 walkdir = "3.1.1"
 xattr = "1.7.0"
 zstd = "0.14.5"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+container-device-interface = "1.1.1"
+rustix = { version = "1.1", features = ["thread"] }
+oci-spec = { version = "0.10", default-features = false, features = ["runtime"] }

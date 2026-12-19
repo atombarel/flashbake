@@ -1,5 +1,5 @@
 #!/bin/sh
-# Exercise the upstream Dockerfile frontend without a Docker daemon.
+# Exercise the default engine across secrets, multiple architectures and external caches.
 set -eu
 cd "$(dirname "$0")/.."
 bin=$(realpath "${FLASHBAKE_BIN:-target/release/flashbake}")
@@ -9,7 +9,7 @@ cleanup() {
     if "$loaded"; then
         docker image rm "$tag" >/dev/null 2>&1 || true
     fi
-    if [ "$(id -u)" -ne 0 ]; then
+    if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ]; then
         unshare --map-root-user --map-auto -- rm -rf "$work"
     fi
     rm -rf "$work"
@@ -42,7 +42,7 @@ if "$docker_check"; then
         --secret id=example,src=sample -t "$tag" app
     loaded=true
     test "$(docker run --network none --pull=never --rm "$tag")" = ok
-    echo "Docker shim with BuildKit secret and automatic load passed"
+    echo "Docker shim with a secret and automatic load passed"
 fi
 printf 'FROM flashbake-test:secret\n' >app/Dockerfile
 FLASHBAKE_OFFLINE=1 "$bin" build -o result app
@@ -65,8 +65,8 @@ for arch in amd64 arm64; do
     "$bin" load --platform "linux/$arch" -i both.tar -t "flashbake-test:$arch"
     "$bin" inspect "flashbake-test:$arch" | grep -q "\"architecture\": \"$arch\""
 done
-if "$bin" load -i both.tar -t flashbake-test:ambiguous 2>/dev/null; then
-    echo "an ambiguous multi-arch import should have failed" >&2
-    exit 1
-fi
-echo "standalone BuildKit integration passed"
+"$bin" load -i both.tar -t flashbake-test:both
+for arch in amd64 arm64; do
+    "$bin" inspect --platform "linux/$arch" flashbake-test:both | grep -q "\"architecture\": \"$arch\""
+done
+echo "Buildx-compatible CLI integration passed"

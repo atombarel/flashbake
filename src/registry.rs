@@ -1,33 +1,24 @@
-use crate::store::{Committed, Descriptor, Image, MANIFEST, Store, atomic, hash, key};
-use anyhow::{Context, Result, bail, ensure};
-use docker_credential::{DockerCredential, get_credential};
-use oci_client::{
-    Reference, RegistryOperation,
-    blocking::Client,
-    client::{ClientConfig, ClientProtocol},
-    manifest::OciDescriptor,
-    secrets::RegistryAuth,
+use crate::{
+    bundle::Bundle,
+    platform::Platform,
+    registry_config::{self, Registry},
+    store::{
+        DOCKER_LIST, DOCKER_MANIFEST, Descriptor, INDEX, Image, MANIFEST, Store, atomic, hash, key,
+    },
 };
+use anyhow::{Context, Result, ensure};
+use oci_client::{Reference, RegistryOperation, manifest::OciDescriptor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     sync::{Mutex, mpsc},
-    time::Duration,
 };
-
-pub fn arch(platform: Option<&str>) -> Result<&'static str> {
-    match platform.unwrap_or(std::env::consts::ARCH) {
-        "linux/amd64" | "amd64" | "x86_64" => Ok("amd64"),
-        "linux/arm64" | "linux/arm64/v8" | "arm64" | "aarch64" => Ok("arm64"),
-        p => bail!("unsupported platform {p}"),
-    }
-}
 
 // The reference crate compiles a large Unicode regex once per process. Accept
 // a strict ASCII subset directly and leave everything else to its full parser.
-fn reference(raw: &str) -> Result<Reference> {
+pub fn reference(raw: &str) -> Result<Reference> {
     fn simple(raw: &str) -> Option<Reference> {
         let (raw, digest) = match raw.split_once('@') {
             Some((name, d)) => {
@@ -125,46 +116,10 @@ pub fn local_name(raw: &str) -> Result<String> {
     }
 }
 
-fn client(image: &Reference, arch: &str) -> (Client, RegistryAuth) {
-    let docker_hub = image.registry() == "docker.io";
-    let server = if docker_hub {
-        "https://index.docker.io/v1/"
-    } else {
-        image.registry()
-    };
-    let auth = match get_credential(server) {
-        Ok(DockerCredential::UsernamePassword(user, pass)) => RegistryAuth::Basic(user, pass),
-        Ok(DockerCredential::IdentityToken(token)) => RegistryAuth::Bearer(token),
-        Err(_) => RegistryAuth::Anonymous,
-    };
-    let arch = arch.to_owned();
-    let protocol = match image.registry().split(':').next() {
-        Some("localhost" | "127.0.0.1") => {
-            ClientProtocol::HttpsExcept(vec![image.registry().into()])
-        }
-        _ => ClientProtocol::Https,
-    };
-    let config = ClientConfig {
-        protocol,
-        connect_timeout: Some(Duration::from_secs(15)),
-        read_timeout: Some(Duration::from_secs(120)),
-        platform_resolver: Some(Box::new(move |entries| {
-            entries
-                .iter()
-                .find(|e| {
-                    e.platform.as_ref().is_some_and(|p| {
-                        p.os.to_string() == "linux" && p.architecture.to_string() == arch
-                    })
-                })
-                .map(|e| e.digest.clone())
-        })),
-        ..Default::default()
-    };
-    (Client::new(config), auth)
-}
-
 #[derive(Deserialize, Serialize)]
 struct Base {
+    #[serde(default)]
+    platform: Option<Platform>,
     config: Descriptor,
     layers: Vec<Descriptor>,
     digest: String,
@@ -174,27 +129,31 @@ struct Base {
     docker_id: Option<String>,
 }
 
-fn descriptor(d: &OciDescriptor) -> Result<Descriptor> {
-    Ok(Descriptor {
-        media_type: d.media_type.clone(),
-        digest: d.digest.clone(),
-        size: d.size.try_into()?,
-    })
-}
-
-fn fetch(
+pub fn fetch(
     store: &Store,
-    client: &Client,
+    registry: &Registry,
     image: &Reference,
-    d: &OciDescriptor,
     desc: &Descriptor,
 ) -> Result<()> {
     if !store.has(desc)? {
-        let mut writer = store.temp()?;
-        client.pull_blob(image, d, &mut writer)?;
-        store.finish(writer, &desc.media_type, Some(desc))?;
+        let d: OciDescriptor = serde_json::from_value(serde_json::to_value(desc)?)?;
+        registry.retry(|| {
+            let mut writer = store.temp()?;
+            registry.client.pull_blob(image, &d, &mut writer)?;
+            store.finish(writer, &desc.media_type, Some(desc))?;
+            Ok(())
+        })?;
     }
     Ok(())
+}
+
+fn record_source(store: &Store, reference: &Reference, desc: &Descriptor) -> Result<()> {
+    let dir = store.root.join("sources").join(hash(reference.registry()));
+    fs::create_dir_all(&dir)?;
+    atomic(
+        &dir.join(crate::store::hex_digest(&desc.digest)?),
+        reference.repository().as_bytes(),
+    )
 }
 
 // The manifest owns the order. The queue only carries references to verified
@@ -258,76 +217,142 @@ fn transfer(
     })
 }
 
+pub fn manifest(registry: &Registry, reference: &Reference) -> Result<(Value, String)> {
+    let (body, digest) = registry.retry(|| {
+        Ok(registry.client.pull_manifest_raw(
+            reference,
+            &registry.auth,
+            &[MANIFEST, INDEX, DOCKER_MANIFEST, DOCKER_LIST],
+        )?)
+    })?;
+    ensure!(
+        crate::store::hex_digest(&digest)? == hash(&body)
+            && reference.digest().is_none_or(|d| d == digest),
+        "unexpected manifest digest"
+    );
+    let manifest: Value = serde_json::from_slice(&body)?;
+    ensure!(
+        manifest["schemaVersion"] == 2,
+        "expected OCI schema version 2"
+    );
+    Ok((manifest, digest))
+}
+
+/// A descriptor may point at another index, or omit its platform entirely.
+/// Resolve only possible matches, fetching configs at the leaves if needed.
+/// The callback returns true once it has everything it needs.
+pub fn walk(
+    registry: &Registry,
+    reference: &Reference,
+    root: (Value, String),
+    requested: Option<&Platform>,
+    mut visit: impl FnMut(&Value, &str, Option<&Platform>) -> Result<bool>,
+) -> Result<()> {
+    let mut pending = Vec::new();
+    let mut seen = HashSet::new();
+    let ((mut body, mut digest), mut declared, mut depth) = (root, None, 0);
+    loop {
+        if let Some(entries) = body["manifests"].as_array() {
+            ensure!(depth < 16, "OCI index nested too deeply");
+            for entry in entries.iter().rev() {
+                let child: Descriptor = serde_json::from_value(entry.clone())?;
+                if child.is_attestation() {
+                    continue;
+                }
+                let candidate = match child.platform()? {
+                    Some(p) => Some(p.inherit(declared.as_ref())?),
+                    None => declared.clone(),
+                };
+                if let (Some(expected), Some(p)) = (requested, &candidate)
+                    && !expected.could_match(p)
+                {
+                    continue;
+                }
+                crate::store::hex_digest(&child.digest)?;
+                if seen.insert(child.digest.clone()) {
+                    ensure!(seen.len() <= 1024, "too many nested OCI manifests");
+                    pending.push((child.digest, candidate, depth + 1));
+                }
+            }
+        } else if visit(&body, &digest, declared.as_ref())? {
+            break;
+        }
+        let Some((id, p, next_depth)) = pending.pop() else {
+            break;
+        };
+        declared = p;
+        depth = next_depth;
+        (body, digest) = manifest(registry, &reference.clone_with_digest(id))?;
+    }
+    Ok(())
+}
+
 fn download(
     store: &Store,
     reference: &Reference,
-    arch: &str,
+    platform: &Platform,
     unpack: Option<&crate::runtime::Executor>,
     path: &std::path::Path,
 ) -> Result<Image> {
-    let (client, auth) = client(reference, arch);
-    let (manifest, digest, index) = client.pull_image_manifest_and_list_digest(reference, &auth)?;
-    if let Some(expected) = reference.digest() {
-        ensure!(
-            index.as_deref().unwrap_or(&digest) == expected,
-            "unexpected manifest digest for {reference}"
-        );
-    }
-    let config = descriptor(&manifest.config)?;
-    fetch(store, &client, reference, &manifest.config, &config)?;
-    let image = Image {
-        config: serde_json::from_slice(&store.read(&config)?)?,
-        layers: manifest
-            .layers
-            .iter()
-            .map(descriptor)
-            .collect::<Result<_>>()?,
-        docker_layers: 0,
-    };
-    image.validate(arch)?;
+    let registry = Registry::open(reference)?;
+    let root = manifest(&registry, reference)?;
+    let index = root.0["manifests"].is_array().then(|| root.1.clone());
+    let mut selected = None;
+    walk(
+        &registry,
+        reference,
+        root,
+        Some(platform),
+        |body, digest, declared| {
+            let config: Descriptor = serde_json::from_value(body["config"].clone())?;
+            fetch(store, &registry, reference, &config)?;
+            let mut image = Image {
+                config: serde_json::from_slice(&store.read(&config)?)?,
+                layers: serde_json::from_value(body["layers"].clone())?,
+                source_layers: 0,
+                evidence: crate::attest::Evidence::source(digest),
+                docker_layers: 0,
+            };
+            let actual = Platform::from_config(&image.config, declared)?;
+            if !platform.matches(&actual) {
+                return Ok(false);
+            }
+            actual.apply(&mut image.config);
+            image.validate(platform)?;
+            let item = Base {
+                config,
+                layers: image.layers.clone(),
+                digest: digest.to_owned(),
+                index_digest: index.clone(),
+                docker_id: None,
+                platform: Some(actual),
+            };
+            selected = Some((item, image));
+            Ok(true)
+        },
+    )?;
+    let (item, image) = selected.with_context(|| format!("no manifest for {platform}"))?;
     transfer(
         store,
         &image.layers,
-        |i| {
-            fetch(
-                store,
-                &client,
-                reference,
-                &manifest.layers[i],
-                &image.layers[i],
-            )
-        },
+        |i| fetch(store, &registry, reference, &image.layers[i]),
         unpack,
     )?;
-    let item = Base {
-        config,
-        layers: image.layers.clone(),
-        digest,
-        index_digest: index,
-        docker_id: None,
-    };
+    for d in std::iter::once(&item.config).chain(&item.layers) {
+        record_source(store, reference, d)?;
+    }
     atomic(path, &serde_json::to_vec(&item)?)?;
     Ok(image)
 }
 
-pub fn local(store: &Store, name: &str) -> Result<Option<Image>> {
-    let path = store
-        .root
-        .join("images")
-        .join(hash(name))
-        .join("index.json");
-    if !path.try_exists()? {
+fn local(store: &Store, name: &str, platform: &Platform) -> Result<Option<Image>> {
+    let Some(bundle) = store.local(name)? else {
         return Ok(None);
-    }
-    let index: Value = serde_json::from_slice(&fs::read(path)?)?;
-    let manifest: Descriptor = serde_json::from_value(index["manifests"][0].clone())?;
-    let body: Value = serde_json::from_slice(&store.read(&manifest)?)?;
-    let config = store.read(&serde_json::from_value(body["config"].clone())?)?;
-    Ok(Some(Image {
-        config: serde_json::from_slice(&config)?,
-        layers: serde_json::from_value(body["layers"].clone())?,
-        docker_layers: 0,
-    }))
+    };
+    bundle
+        .select(store, platform)?
+        .map(|member| member.image(store))
+        .transpose()
 }
 
 enum DockerBase {
@@ -341,7 +366,7 @@ enum DockerBase {
 fn from_docker(
     store: &Store,
     reference: &Reference,
-    arch: &str,
+    platform: &Platform,
     cached: Option<&Base>,
     prefetch: Option<&crate::runtime::Executor>,
 ) -> Result<DockerBase> {
@@ -363,10 +388,11 @@ fn from_docker(
     }) {
         return Ok(DockerBase::Confirmed);
     }
-    let Some(built) = engine.base(store, &name, arch, prefetch)? else {
+    let Some(built) = engine.base(store, &name, platform, prefetch)? else {
         return Ok(DockerBase::Missing);
     };
     Ok(DockerBase::Imported(Box::new(Base {
+        platform: Some(platform.clone()),
         config: built.config,
         layers: built.layers,
         digest: built.manifest.digest,
@@ -378,31 +404,29 @@ fn from_docker(
 pub fn base(
     store: &Store,
     name: &str,
-    arch: &str,
+    platform: &Platform,
     pull: bool,
     offline: bool,
     docker_source: bool,
     prefetch: Option<&crate::runtime::Executor>,
 ) -> Result<Image> {
     if name == "scratch" {
-        return Ok(Image::empty(arch));
+        return Ok(Image::empty(platform));
     }
     if !pull && crate::store::hex_digest(name).is_ok() {
-        let image = local(store, name)?.context("unknown local image ID")?;
-        image.validate(arch)?;
+        let image = local(store, name, platform)?.context("unknown local image ID")?;
+        image.validate(platform)?;
         return Ok(image);
     }
     let reference = reference(name).with_context(|| format!("invalid image {name}"))?;
-    let local_base = if !pull
-        && let Some(image) = local(store, &reference.whole())?
-        && image.config["architecture"] == arch
-    {
-        image.validate(arch)?;
+    let local_base = if !pull && let Some(image) = local(store, &reference.whole(), platform)? {
+        image.validate(platform)?;
         if !docker_source {
             return Ok(image);
         }
         let built = image.commit(store)?;
         Some(Base {
+            platform: Some(platform.clone()),
             config: built.config,
             layers: built.layers,
             digest: built.manifest.digest,
@@ -415,7 +439,7 @@ pub fn base(
     let path = store
         .root
         .join("bases")
-        .join(key((reference.whole(), arch))?);
+        .join(key((reference.whole(), platform.cache_key()))?);
     let cached = if local_base.is_some() {
         local_base
     } else if !pull && path.try_exists()? {
@@ -428,7 +452,7 @@ pub fn base(
         None
     };
     let docker = if docker_source && !pull {
-        from_docker(store, &reference, arch, cached.as_ref(), prefetch)?
+        from_docker(store, &reference, platform, cached.as_ref(), prefetch)?
     } else {
         DockerBase::Missing
     };
@@ -440,43 +464,98 @@ pub fn base(
     } else {
         ensure!(
             !offline,
-            "base image {name} is missing from the offline cache for linux/{arch}"
+            "base image {name} is missing from the offline cache for {platform}"
         );
-        return download(
-            store,
-            &reference,
-            arch,
-            if docker_source { None } else { prefetch },
-            &path,
-        )
-        .with_context(|| format!("pulling {name} for linux/{arch}"));
+        let mut failure = None;
+        for source in registry_config::sources(&reference)? {
+            match download(
+                store,
+                &source,
+                platform,
+                if docker_source { None } else { prefetch },
+                &path,
+            ) {
+                Ok(image) => return Ok(image),
+                Err(err) => failure = Some(err),
+            }
+        }
+        return Err(failure.context("no registry source")?)
+            .with_context(|| format!("pulling {name} for {platform}"));
     };
-    let image = Image {
+    let mut image = Image {
         config: serde_json::from_slice(&store.read(&item.config)?)?,
         layers: item.layers.clone(),
+        source_layers: 0,
+        evidence: crate::attest::Evidence::source(&item.digest),
         docker_layers: if confirmed { item.layers.len() } else { 0 },
     };
-    image.validate(arch)?;
+    Platform::from_config(&image.config, item.platform.as_ref())?.apply(&mut image.config);
+    image.validate(platform)?;
     if new {
         atomic(&path, &serde_json::to_vec(&item)?)?;
     }
     Ok(image)
 }
 
-pub fn push(store: &Store, name: &str, committed: &Committed) -> Result<()> {
+pub fn push(store: &Store, name: &str, bundle: &Bundle, by_digest: bool) -> Result<()> {
+    ensure!(!crate::cli::offline(), "cannot push in offline mode");
     let image = reference(name)?;
-    let (client, auth) = client(&image, arch(None)?);
-    client.auth(&image, &auth, RegistryOperation::Push)?;
-    for d in std::iter::once(&committed.config).chain(&committed.layers) {
-        if !client.blob_exists(&image, &d.digest)? {
-            client.push_blob_from_read(
-                &image,
-                fs::File::open(store.path(d)?)?,
-                &d.digest,
-                Some(d.size),
-            )?;
+    let registry = Registry::open(&image)?;
+    let client = &registry.client;
+    registry.retry(|| Ok(client.auth(&image, &registry.auth, RegistryOperation::Push)?))?;
+    let mut seen = HashSet::new();
+    for manifest in &bundle.manifests {
+        for d in std::iter::once(&manifest.config).chain(&manifest.layers) {
+            if !seen.insert(d.digest.clone()) {
+                continue;
+            }
+            if !registry.retry(|| Ok(client.blob_exists(&image, &d.digest)?))? {
+                let origin = store
+                    .root
+                    .join("sources")
+                    .join(hash(image.registry()))
+                    .join(crate::store::hex_digest(&d.digest)?);
+                let mounted = fs::read_to_string(origin)
+                    .ok()
+                    .filter(|repo| repo != image.repository())
+                    .is_some_and(|repo| {
+                        let source =
+                            Reference::with_digest(image.registry().into(), repo, d.digest.clone());
+                        client.mount_blob(&image, &source, &d.digest).is_ok()
+                    });
+                if !mounted {
+                    registry.retry(|| {
+                        client.push_blob_from_read(
+                            &image,
+                            fs::File::open(store.path(d)?)?,
+                            &d.digest,
+                            Some(d.size),
+                        )?;
+                        Ok(())
+                    })?;
+                }
+            }
+            record_source(store, &image, d)?;
         }
     }
-    client.push_manifest_raw(&image, store.read(&committed.manifest)?, MANIFEST.parse()?)?;
+    for d in bundle
+        .manifests
+        .iter()
+        .map(|m| &m.manifest)
+        .chain(&bundle.indexes)
+    {
+        if !seen.insert(d.digest.clone()) {
+            continue;
+        }
+        let target = if !by_digest && d.digest == bundle.root.digest {
+            image.clone()
+        } else {
+            image.clone_with_digest(d.digest.clone())
+        };
+        registry.retry(|| {
+            client.push_manifest_raw(&target, store.read(d)?, d.media_type.parse()?)?;
+            Ok(())
+        })?;
+    }
     Ok(())
 }

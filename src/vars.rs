@@ -3,7 +3,14 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 pub type Vars = BTreeMap<String, String>;
 
-fn expand_part(text: &str, vars: &Vars, split: bool, depth: usize) -> Result<Vec<String>> {
+fn expand_part(
+    text: &str,
+    vars: &mut Vars,
+    split: bool,
+    literal: bool,
+    escape: char,
+    depth: usize,
+) -> Result<Vec<String>> {
     ensure!(depth < 32, "variable expansion nested too deeply");
     let mut chars = text.chars().peekable();
     let mut quote = None;
@@ -20,9 +27,13 @@ fn expand_part(text: &str, vars: &Vars, split: bool, depth: usize) -> Result<Vec
         }
         started = true;
         match c {
-            '\'' | '"' if quote.is_none() => quote = Some(c),
+            '\'' | '"' if !literal && quote.is_none() => quote = Some(c),
             _ if quote == Some(c) => quote = None,
-            '\\' if quote != Some('\'') => {
+            _ if c == escape && quote != Some('\'') => {
+                if literal && chars.peek() != Some(&'$') && chars.peek() != Some(&escape) {
+                    word.push(c);
+                    continue;
+                }
                 let escaped = chars.next().context("missing escaped character")?;
                 if !matches!(escaped, '\n' | '\r') {
                     word.push(escaped)
@@ -51,7 +62,8 @@ fn expand_part(text: &str, vars: &Vars, split: bool, depth: usize) -> Result<Vec
                         .unwrap_or(expr.len());
                     let (name, suffix) = expr.split_at(n);
                     ensure!(!name.is_empty(), "missing variable name");
-                    let value = vars.get(name).map(String::as_str);
+                    let prior = vars.get(name).cloned();
+                    let value = prior.as_deref();
                     let present =
                         value.is_some() && (!suffix.starts_with(':') || value != Some(""));
                     let expression = suffix.strip_prefix(':').unwrap_or(suffix);
@@ -60,17 +72,49 @@ fn expand_part(text: &str, vars: &Vars, split: bool, depth: usize) -> Result<Vec
                         Some(op @ ('-' | '+')) => {
                             if (op == '-' && !present) || (op == '+' && present) {
                                 word.push_str(
-                                    &expand_part(&expression[1..], vars, false, depth + 1)?
-                                        .join(""),
+                                    &expand_part(
+                                        &expression[1..],
+                                        vars,
+                                        false,
+                                        literal,
+                                        escape,
+                                        depth + 1,
+                                    )?
+                                    .join(""),
                                 );
                             } else if op == '-' {
                                 word.push_str(value.unwrap_or_default());
                             }
                         }
-                        Some('?') => {
-                            ensure!(present, "missing required build variable {name}");
-                            word.push_str(value.unwrap_or_default());
+                        Some('=') if !present => {
+                            let default = expand_part(
+                                &expression[1..],
+                                vars,
+                                false,
+                                literal,
+                                escape,
+                                depth + 1,
+                            )?
+                            .join("");
+                            word.push_str(&default);
+                            vars.insert(name.to_owned(), default);
                         }
+                        Some('?') if !present => {
+                            let message = expand_part(
+                                &expression[1..],
+                                vars,
+                                false,
+                                literal,
+                                escape,
+                                depth + 1,
+                            )?
+                            .join("");
+                            if message.is_empty() {
+                                bail!("missing required build variable {name}");
+                            }
+                            bail!("{name}: {message}");
+                        }
+                        Some('=' | '?') => word.push_str(value.unwrap_or_default()),
                         _ => bail!("unsupported variable expansion: {expr}"),
                     }
                 } else {
@@ -98,15 +142,18 @@ fn expand_part(text: &str, vars: &Vars, split: bool, depth: usize) -> Result<Vec
     Ok(words)
 }
 
-pub fn expand(text: &str, vars: &Vars) -> Result<String> {
-    Ok(expand_part(text, vars, false, 0)?.join(""))
+pub fn expand(text: &str, vars: &Vars, escape: char) -> Result<String> {
+    Ok(expand_part(text, &mut vars.clone(), false, false, escape, 0)?.join(""))
 }
-pub fn words(text: &str, vars: &Vars) -> Result<Vec<String>> {
-    expand_part(text, vars, true, 0)
+pub fn heredoc(text: &str, vars: &Vars, escape: char) -> Result<String> {
+    Ok(expand_part(text, &mut vars.clone(), false, true, escape, 0)?.join(""))
+}
+pub fn words(text: &str, vars: &Vars, escape: char) -> Result<Vec<String>> {
+    expand_part(text, &mut vars.clone(), true, false, escape, 0)
 }
 
-pub fn pairs(text: &str, vars: &Vars) -> Result<Vec<(String, String)>> {
-    let mut fields = words(text, vars)?;
+pub fn pairs(text: &str, vars: &Vars, escape: char) -> Result<Vec<(String, String)>> {
+    let mut fields = words(text, vars, escape)?;
     ensure!(!fields.is_empty(), "missing arguments");
     if !fields[0].contains('=') {
         ensure!(fields.len() >= 2, "missing value for {}", fields[0]);
@@ -129,11 +176,16 @@ mod tests {
     fn docker_expansion() {
         let vars = Vars::from([("A".into(), "123".into()), ("B".into(), "".into())]);
         assert_eq!(
-            expand(r#"$A-${B:-${FALLBACK:-ok}}-${A:+yes}-\$A-'$A'"#, &vars).unwrap(),
+            expand(
+                r#"$A-${B:-${FALLBACK:-ok}}-${A:+yes}-\$A-'$A'"#,
+                &vars,
+                '\\'
+            )
+            .unwrap(),
             "123-ok-yes-$A-$A"
         );
         assert_eq!(
-            pairs(r#"X="two words" A=y Y=$A"#, &vars).unwrap(),
+            pairs(r#"X="two words" A=y Y=$A"#, &vars, '\\').unwrap(),
             [
                 ("X".into(), "two words".into()),
                 ("A".into(), "y".into()),

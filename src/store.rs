@@ -1,4 +1,5 @@
 //! Content store. A ref or cache record is published only after all its blobs.
+use crate::platform::Platform;
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::GzEncoder};
 use serde::{Deserialize, Serialize};
@@ -11,6 +12,11 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+pub const INDEX: &str = "application/vnd.oci.image.index.v1+json";
+pub const DOCKER_LIST: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
+pub const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
+pub const DOCKER_CONFIG: &str = "application/vnd.docker.container.image.v1+json";
+pub const DOCKER_LAYER: &str = "application/vnd.docker.image.rootfs.diff.tar";
 pub const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 pub const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
 pub const LAYER: &str = "application/vnd.oci.image.layer.v1.tar";
@@ -54,6 +60,8 @@ pub struct Descriptor {
     pub media_type: String,
     pub digest: String,
     pub size: u64,
+    #[serde(flatten)]
+    pub extra: std::collections::BTreeMap<String, Value>,
 }
 
 impl Descriptor {
@@ -75,21 +83,35 @@ pub struct Image {
     /// Ephemeral evidence from the selected engine, never trusted across builds.
     #[serde(skip)]
     pub docker_layers: usize,
+    #[serde(skip)]
+    pub source_layers: usize,
+    #[serde(skip)]
+    pub evidence: crate::attest::Evidence,
 }
 
 impl Image {
-    pub fn empty(arch: &str) -> Self {
+    pub fn windows(&self) -> bool {
+        self.config["os"] == "windows"
+    }
+    pub fn empty(platform: &Platform) -> Self {
+        let mut config = json!({"config":{"WorkingDir":"/"},"rootfs":{"type":"layers","diff_ids":[]},"history":[]});
+        platform.apply(&mut config);
+        if platform.os == "windows" {
+            config["config"]["WorkingDir"] = json!(crate::winlayers::working_dir("/"));
+        }
         Self {
-            config: json!({"architecture":arch,"os":"linux","config":{"WorkingDir":"/"},"rootfs":{"type":"layers","diff_ids":[]},"history":[]}),
+            config,
             layers: Vec::new(),
+            source_layers: 0,
+            evidence: Default::default(),
             docker_layers: 0,
         }
     }
 
-    pub fn validate(&self, arch: &str) -> Result<()> {
+    pub fn validate(&self, platform: &Platform) -> Result<()> {
         ensure!(
-            self.config["os"] == "linux" && self.config["architecture"] == arch,
-            "wrong base platform, requested linux/{arch}"
+            platform.matches(&Platform::from_config(&self.config, None)?),
+            "wrong base platform, requested {platform}"
         );
         ensure!(
             self.config["rootfs"]["type"] == "layers"
@@ -152,6 +174,7 @@ impl Image {
     }
 }
 
+#[derive(Clone, Debug)]
 pub struct Committed {
     pub config: Descriptor,
     pub manifest: Descriptor,
@@ -164,37 +187,43 @@ impl Committed {
             .into_iter()
             .chain(&self.layers)
     }
-    pub fn index(&self, names: &[String]) -> Result<Vec<u8>> {
-        let mut manifests = Vec::new();
-        for name in names {
-            let mut item = json!(self.manifest);
-            item["annotations"] = json!({
-                "io.containerd.image.name":name,
-                "org.opencontainers.image.ref.name":name,
-            });
-            manifests.push(item);
-        }
-        if manifests.is_empty() {
-            manifests.push(json!(self.manifest));
-        }
-        Ok(serde_json::to_vec(
-            &json!({"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":manifests}),
-        )?)
-    }
 }
 
 #[derive(Clone)]
 pub struct Store {
     pub root: PathBuf,
+    _lease: std::sync::Arc<File>,
+    pub steps: crate::cache::Steps,
 }
 impl Store {
+    pub fn untracked(&self) -> Self {
+        Self {
+            steps: Default::default(),
+            ..self.clone()
+        }
+    }
     pub fn open() -> Result<Self> {
+        Self::locked(false)
+    }
+    pub fn locked(exclusive: bool) -> Result<Self> {
         let root = match std::env::var_os("FLASHBAKE_CACHE") {
             Some(p) => PathBuf::from(p),
             None => PathBuf::from(std::env::var_os("HOME").context("set FLASHBAKE_CACHE")?)
                 .join(".cache/flashbake"),
         }
         .join("v2");
+        fs::create_dir_all(&root)?;
+        let lease = File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(root.join("store.lock"))?;
+        if exclusive {
+            lease.lock()?;
+        } else {
+            lease.lock_shared()?;
+        }
         for dir in [
             "blobs/sha256",
             "bases",
@@ -208,107 +237,11 @@ impl Store {
         }
         Ok(Self {
             root: root.canonicalize()?,
+            _lease: std::sync::Arc::new(lease),
+            steps: Default::default(),
         })
     }
 
-    pub fn import_oci(&self, input: impl Read, arch: Option<&str>) -> Result<Committed> {
-        self.import_with(input, arch, |_, src, dest| {
-            std::io::copy(src, dest)?;
-            Ok(())
-        })
-    }
-
-    pub fn import_with(
-        &self,
-        input: impl Read,
-        arch: Option<&str>,
-        copy: impl Fn(&Descriptor, &mut dyn Read, &mut BlobWriter) -> Result<()>,
-    ) -> Result<Committed> {
-        let mut index = Value::Null;
-        let mut received = std::collections::HashSet::new();
-        let input = BufReader::with_capacity(256 * 1024, input);
-        for entry in tar::Archive::new(input).entries()? {
-            let mut entry = entry?;
-            let p = entry.path()?.into_owned();
-            if p == Path::new("index.json") {
-                index = serde_json::from_reader(entry.take(4 * 1024 * 1024))?;
-            } else if let Ok(id) = p.strip_prefix("blobs/sha256")
-                && entry.header().entry_type().is_file()
-            {
-                let expected = Descriptor {
-                    digest: format!("sha256:{}", id.to_str().context("non-UTF8 blob ID")?),
-                    size: entry.size(),
-                    media_type: String::new(),
-                };
-                hex_digest(&expected.digest)?;
-                let mut writer = self.temp()?;
-                copy(&expected, &mut entry, &mut writer)?;
-                let d = self.finish(writer, "", Some(&expected))?;
-                received.insert(d.digest);
-            }
-        }
-        // BuildKit may wrap the platform manifest and its attestations in
-        // another index. Never silently reduce multiple platforms to the first.
-        let mut pending = vec![index];
-        let mut visited = std::collections::HashSet::new();
-        let mut selected = None;
-        while let Some(index) = pending.pop() {
-            for entry in index["manifests"].as_array().context("missing OCI index")? {
-                if entry["platform"]["os"] == "unknown"
-                    || entry["annotations"]["vnd.docker.reference.type"] == "attestation-manifest"
-                {
-                    continue;
-                }
-                let manifest: Descriptor = serde_json::from_value(entry.clone())?;
-                if !visited.insert(manifest.digest.clone()) {
-                    continue;
-                }
-                ensure!(
-                    received.contains(&manifest.digest),
-                    "OCI archive is missing {}",
-                    manifest.digest
-                );
-                let body: Value = serde_json::from_slice(&self.read(&manifest)?)?;
-                if body["manifests"].is_array() {
-                    pending.push(body);
-                    continue;
-                }
-                let committed = Committed {
-                    manifest,
-                    config: serde_json::from_value(body["config"].clone())?,
-                    layers: serde_json::from_value(body["layers"].clone())?,
-                };
-                let config: Value = serde_json::from_slice(&self.read(&committed.config)?)?;
-                if config["os"] != "linux" || arch.is_some_and(|a| config["architecture"] != a) {
-                    continue;
-                }
-                let image = Image {
-                    config,
-                    layers: committed.layers.clone(),
-                    docker_layers: 0,
-                };
-                image.validate(
-                    image.config["architecture"]
-                        .as_str()
-                        .context("missing architecture")?,
-                )?;
-                ensure!(
-                    selected.is_none(),
-                    "multiple images in OCI archive, use load --platform or build with -o type=oci,dest=... or --push"
-                );
-                selected = Some(committed);
-            }
-        }
-        let committed = selected.context("no matching Linux image in OCI output")?;
-        for d in committed.blobs() {
-            ensure!(
-                received.contains(&d.digest) && self.has(d)?,
-                "OCI archive is missing {}",
-                d.digest
-            );
-        }
-        Ok(committed)
-    }
     pub fn path(&self, desc: &Descriptor) -> Result<PathBuf> {
         Ok(self.root.join(desc.path()?))
     }
@@ -329,6 +262,7 @@ impl Store {
     pub fn put(&self, media: &str, bytes: &[u8]) -> Result<Descriptor> {
         let d = Descriptor {
             media_type: media.to_owned(),
+            extra: Default::default(),
             digest: format!("sha256:{}", hash(bytes)),
             size: bytes.len() as u64,
         };
@@ -353,12 +287,13 @@ impl Store {
     ) -> Result<Descriptor> {
         let d = Descriptor {
             media_type: media.to_owned(),
+            extra: Default::default(),
             size: writer.bytes,
             digest: writer.digest(),
         };
         if let Some(expected) = expected {
             ensure!(
-                expected == &d,
+                expected.digest == d.digest && expected.size == d.size,
                 "invalid blob: expected {} ({} bytes), got {} ({} bytes)",
                 expected.digest,
                 expected.size,
@@ -420,24 +355,6 @@ impl Store {
         }
     }
 
-    pub fn tag(&self, name: &str, image: &Committed) -> Result<PathBuf> {
-        let dir = self.root.join("images").join(hash(name));
-        fs::create_dir_all(dir.join("blobs/sha256"))?;
-        for d in image.blobs() {
-            let dest = dir.join(d.path()?);
-            if let Err(e) = fs::hard_link(self.path(d)?, dest)
-                && e.kind() != io::ErrorKind::AlreadyExists
-            {
-                return Err(e.into());
-            }
-        }
-        if !dir.join("oci-layout").exists() {
-            atomic(&dir.join("oci-layout"), LAYOUT)?;
-        }
-        atomic(&dir.join("index.json"), &image.index(&[name.to_owned()])?)?;
-        Ok(dir)
-    }
-
     pub fn cached_step(&self, id: &str) -> Result<Option<Layer>> {
         let p = self.root.join("steps").join(id);
         if let Ok(bytes) = fs::read(p)
@@ -445,11 +362,17 @@ impl Store {
             && self.has(&layer.blob)?
             && hex_digest(&layer.diff_id).is_ok()
         {
+            self.steps.used(id, &layer);
+            return Ok(Some(layer));
+        }
+        if let Some(layer) = self.steps.lookup(id) {
+            self.remember(id, &layer)?;
             return Ok(Some(layer));
         }
         Ok(None)
     }
     pub fn remember(&self, id: &str, layer: &Layer) -> Result<()> {
+        self.steps.used(id, layer);
         atomic(
             &self.root.join("steps").join(id),
             &serde_json::to_vec(layer)?,
@@ -470,6 +393,9 @@ impl<W> DigestWriter<W> {
             sha: Sha256::new(),
             bytes: 0,
         }
+    }
+    pub fn len(&self) -> u64 {
+        self.bytes
     }
     pub fn digest(&self) -> String {
         format!("sha256:{}", hex::encode(self.sha.clone().finalize()))

@@ -115,22 +115,32 @@ fn buildx() -> Result<PathBuf> {
         .context("install the standalone docker-buildx plugin or set FLASHBAKE_BUILDX")
 }
 
+// Both the Docker shim and the compatibility engine choose a default
+// destination only for a build without explicit outputs. Query methods
+// produce text or JSON. An explicit --call=build still produces an image.
 pub fn has_output(args: &[String]) -> bool {
-    args.iter().any(|a| {
-        matches!(
-            a.as_str(),
-            "-o" | "--output"
-                | "--load"
-                | "--push"
-                | "--push=true"
-                | "--load=true"
-                | "--check"
-                | "--call"
-        ) || a.starts_with("--output=")
-            || a.starts_with("--call=")
-            || a.starts_with("-o=")
-            || a.starts_with("-otype=")
-    })
+    args.iter()
+        .enumerate()
+        .take_while(|(_, a)| *a != "--")
+        .any(|(i, a)| {
+            let method = if a == "--call" {
+                args.get(i + 1).map(String::as_str)
+            } else {
+                a.strip_prefix("--call=")
+            };
+            matches!(
+                a.as_str(),
+                "--output"
+                    | "--load"
+                    | "--push"
+                    | "--push=true"
+                    | "--load=true"
+                    | "--check"
+                    | "--check=true"
+            ) || a.starts_with("--output=")
+                || a.starts_with("-o")
+                || method.is_some_and(|s| s.split(',').next() != Some("build"))
+        })
 }
 
 fn tags(args: &[String]) -> Result<Vec<String>> {
@@ -193,11 +203,27 @@ pub fn build(args: &[String], reason: &str, stdin: Option<&Path>) -> Result<()> 
     let status = command.args(args).status()?;
     ensure!(status.success(), "BuildKit exited with {status}");
     if local {
-        let committed = store.import_oci(File::open(output)?, None)?;
-        store.tag(&committed.config.digest, &committed)?;
-        for name in &names {
-            store.tag(name, &committed)?;
-        }
+        let bundle = crate::archive::only(store.import(File::open(output)?, None)?)?;
+        bundle.publish(&store, &names)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_export_is_only_for_image_builds() {
+        let handles_output =
+            |args: &[&str]| has_output(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert!(!handles_output(&["--call=build", "-t", "app", "."]));
+        assert!(!handles_output(&["--call", "build", "."]));
+        assert!(!handles_output(&["--check=false", "--push=false", "."]));
+        assert!(handles_output(&["--check=true", "."]));
+        assert!(handles_output(&["--call", "check,format=json", "."]));
+        assert!(handles_output(&["--call=outline", "."]));
+        assert!(handles_output(&["--call=build", "-odist", "."]));
+        assert!(handles_output(&["--call", "build", "--load", "."]));
+    }
 }
