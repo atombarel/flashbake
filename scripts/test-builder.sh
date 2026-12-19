@@ -17,7 +17,7 @@ cleanup() {
     if "$loaded"; then
         docker image rm "$tag" >/dev/null 2>&1 || true
     fi
-    if [ "$(id -u)" -ne 0 ] && [ -d "$work/store" ]; then
+    if [ "$(uname -s)" = Linux ] && [ "$(id -u)" -ne 0 ] && [ -d "$work/store" ]; then
         unshare --map-root-user --map-auto -- rm -rf "$work/store"
     fi
     rm -rf "$work"

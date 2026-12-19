@@ -2,12 +2,13 @@
 # Native integration, including commands inside real rootless containers.
 set -eu
 cd "$(dirname "$0")/.."
+features=$(realpath scripts/test-run-features.sh)
 bin=$(realpath "${FLASHBAKE_BIN:-target/release/flashbake}")
 [ "$(uname -s)" = Linux ]
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/flashbake-native-XXXXXXXX")
 cleanup() {
     if [ "$(id -u)" -ne 0 ] && [ -d "$work/store" ]; then
-        unshare --map-root-user --map-auto -- rm -rf "$work/store" "$work/direct"
+        unshare --map-root-user --map-auto -- rm -rf "$work/store" "$work/direct" "$work/peer"
     fi
     rm -rf "$work"
 }
@@ -154,5 +155,16 @@ RUN test "$(wc -l < /lines)" = 50
 EOF
 } >ctx/Dockerfile
 build --no-cache -q >/dev/null
+sh "$features" "$bin"
 test -z "$(ls -A "$FLASHBAKE_CACHE/v2/work")"
+"$bin" inspect check:current >kept
+"$bin" prune --all --dry-run
+test -f "$1/etc/alpine-release"
+"$bin" prune --all
+for d in steps bases indexes snapshots mounts; do
+    test -z "$(ls -A "$FLASHBAKE_CACHE/v2/$d")"
+done
+"$bin" inspect check:current | cmp - kept
+printf 'FROM check:current\nRUN test "$(wc -l < /lines)" = 50\n' >ctx/Dockerfile
+"$bin" build --network=none -q ctx >/dev/null
 echo "native Linux integration passed (uid $(id -u))"

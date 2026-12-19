@@ -54,7 +54,8 @@ def check(mode, cache):
         blobs[first] = bytes(len(blobs[first]))
     config = {
         "os": "linux",
-        "architecture": {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()],
+        # No binaries or RUN instructions, so all hosts can use this fixture.
+        "architecture": "amd64",
         "config": {},
         "rootfs": {"type": "layers", "diff_ids": [digest(data) for data in raw]},
     }
@@ -116,7 +117,7 @@ def check(mode, cache):
         try:
             flags = ["--no-unpack"] if mode == "blobs" else []
             run = subprocess.run(
-                [BIN, "pull", *flags, tag],
+                [BIN, "pull", "--platform=linux/amd64", *flags, tag],
                 env=env,
                 capture_output=True,
                 timeout=30,
@@ -147,7 +148,7 @@ def check(mode, cache):
             (ctx / "Dockerfile").write_text(f"FROM {tag}\n")
             out = cache.parent / "out"
             subprocess.run(
-                [BIN, "build", "-q", "-o", out, ctx],
+                [BIN, "build", "--platform=linux/amd64", "-q", "-o", out, ctx],
                 env=dict(env, FLASHBAKE_OFFLINE="1"),
                 check=True,
             )
@@ -159,5 +160,9 @@ def check(mode, cache):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
-        for case in ("overlap", "blobs", "bad-digest", "invalid-archive"):
+        cases = ["blobs", "bad-digest"]
+        if platform.system() == "Linux":
+            # Only a Linux pull populates the snapshotter and unpacks layers.
+            cases.extend(["overlap", "invalid-archive"])
+        for case in cases:
             check(case, Path(tmp) / case)
