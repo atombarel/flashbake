@@ -142,6 +142,10 @@ fn declare(text: &str, args: &mut Vars, supplied: &Vars, env: &Vars, globals: &V
 #[derive(Clone)]
 struct Stage {
     image: Image,
+    // Cloning a parent stage must not turn its build steps into base layers.
+    base_layers: usize,
+    // Only layers emitted by this frontend have unique, normalized tar paths.
+    has_native_layer: bool,
     args: Vars,
     cmd_set: bool,
 }
@@ -166,6 +170,8 @@ impl Stage {
             image.config["config"]["Env"] = json!([]);
         }
         let mut stage = Self {
+            base_layers: image.layers.len(),
+            has_native_layer: false,
             image,
             args: Vars::new(),
             cmd_set: false,
@@ -360,7 +366,7 @@ struct Builder<'a> {
     options: &'a Build,
     globals: Vars,
     supplied: Vars,
-    gzip: bool,
+    gzip_level: Option<u8>,
     arch: &'static str,
 }
 
@@ -421,7 +427,11 @@ impl Builder<'_> {
                         dirs.push(Item::dir(p.to_owned(), u, g));
                     }
                     dirs.reverse();
-                    result = Some(self.files.layer(dirs, self.gzip, self.options.no_cache)?);
+                    result = Some(self.files.layer(
+                        dirs,
+                        self.gzip_level,
+                        self.options.no_cache,
+                    )?);
                 }
                 stage.image.config["config"]["WorkingDir"] = json!(dir);
                 text = dir;
@@ -467,28 +477,36 @@ impl Builder<'_> {
                 text = format!("{} {}", spec.sources.join(" "), dest);
                 result = Some(if let Some(source) = &spec.from {
                     let external;
-                    let source_image = if let Some(index) = stage_id(names, source) {
-                        &previous
-                            .get(index)
-                            .and_then(Option::as_ref)
-                            .context("invalid source stage")?
-                            .image
-                    } else {
-                        external = self.base(source, self.arch, false)?;
-                        &external
-                    };
+                    let (source_image, has_native_layer) =
+                        if let Some(index) = stage_id(names, source) {
+                            let src = previous
+                                .get(index)
+                                .and_then(Option::as_ref)
+                                .context("invalid source stage")?;
+                            (&src.image, src.has_native_layer)
+                        } else {
+                            external = self.base(source, self.arch, false)?;
+                            (&external, false)
+                        };
                     let store = self.files.store;
                     let id = key((
                         "stage-copy-v3",
                         &source_image.layers,
                         &stage.image.layers,
                         &spec,
-                        self.gzip,
+                        self.gzip_level,
                     ))?;
                     if !self.options.no_cache
                         && let Some(layer) = store.cached_step(&id)?
                     {
                         (layer, true)
+                    } else if has_native_layer
+                        && let Some(top) = source_image.layers.last()
+                        && let Some(layer) =
+                            spec.stream_file(store, top, &stage.image, catalog, self.gzip_level)?
+                    {
+                        store.remember(&id, &layer)?;
+                        (layer, false)
                     } else {
                         let dir = stage_files(store, source_image, &spec.sources)?;
                         let source_catalog = if spec.owner.is_none() {
@@ -507,7 +525,7 @@ impl Builder<'_> {
                             catalog,
                             &spec,
                             self.options.no_cache,
-                            self.gzip,
+                            self.gzip_level,
                         )?;
                         store.remember(&id, &copied.0)?;
                         copied
@@ -518,7 +536,7 @@ impl Builder<'_> {
                         catalog,
                         &spec,
                         self.options.no_cache,
-                        self.gzip,
+                        self.gzip_level,
                     )?
                 });
                 "COPY"
@@ -535,7 +553,7 @@ impl Builder<'_> {
                             .unwrap_or(&self.options.network)
                             .to_owned()
                     },
-                    gzip: self.gzip,
+                    gzip_level: self.gzip_level,
                     mounts: r
                         .options
                         .iter()
@@ -556,6 +574,7 @@ impl Builder<'_> {
                     &self.executor,
                     self.files.store,
                     &stage.image,
+                    stage.base_layers,
                     self.options.no_cache,
                 )?);
                 "RUN"
@@ -565,6 +584,7 @@ impl Builder<'_> {
         let history = format!("{kind} {text}").trim_end().to_owned();
         if let Some((layer, hit)) = &result {
             stage.image.append(layer);
+            stage.has_native_layer = true;
             self.options.log(format_args!(
                 "[flashbake] {} {history}",
                 if *hit { "CACHED" } else { "BUILT" }
@@ -613,7 +633,8 @@ pub fn build(
             &Vars::new(),
         )?;
     }
-    let b = Builder {
+    let export_level = opts.export()?.gzip_level;
+    let mut b = Builder {
         executor: Executor::default(),
         bases: RefCell::default(),
         files: ContextFiles {
@@ -625,7 +646,7 @@ pub fn build(
         options: opts,
         globals,
         supplied,
-        gzip: opts.export()?.gzip,
+        gzip_level: export_level,
         arch,
     };
     let stages: Vec<_> = dockerfile.stages().collect();
@@ -645,12 +666,24 @@ pub fn build(
         .map(|s| expand(&s.from.image.value, &b.globals))
         .collect::<Result<_>>()?;
     let mut used = BTreeSet::from([target]);
+    // Only FROM ancestry contributes layers to the exported image. Stages
+    // reached solely via COPY can keep the fast, reusable cache encoding.
+    let mut exported = vec![false; stages.len()];
+    exported[target] = true;
+    // A RUN in a child stage also needs the filesystem of its FROM ancestors.
+    let mut runs = vec![false; stages.len()];
     for i in (0..=target).rev() {
         if !used.contains(&i) {
             continue;
         }
+        runs[i] |= stages[i]
+            .instructions
+            .iter()
+            .any(|op| matches!(op, Op::Run(_)));
         if let Some(j) = stage_id(&names[..i], &bases[i]) {
             ensure!(j < i, "circular FROM");
+            runs[j] |= runs[i];
+            exported[j] |= exported[i];
             used.insert(j);
         }
         for op in stages[i].instructions {
@@ -667,7 +700,12 @@ pub fn build(
     // Inherited ONBUILD triggers can then select the upstream frontend
     // without accidentally running an earlier stage twice.
     let mut initial = vec![None; stages.len()];
-    for &i in &used {
+    let transient = std::env::var("FLASHBAKE_SNAPSHOTTER").as_deref() == Ok("tmpfs");
+    // If two stages share a base, resolve the one needing extraction first.
+    // The second lookup will reuse the pinned image.
+    let mut order: Vec<_> = used.iter().copied().collect();
+    order.sort_by_key(|&i| !runs[i]);
+    for i in order {
         let definition = &stages[i];
         let base = &bases[i];
         if stage_id(&names[..i], base).is_none() {
@@ -679,15 +717,22 @@ pub fn build(
             } else {
                 arch
             };
-            let runs = definition
-                .instructions
-                .iter()
-                .any(|op| matches!(op, Op::Run(_)));
-            initial[i] = Some(Stage::new(b.base(base, a, runs)?)?);
+            let prefetch = runs[i] && (opts.docker_source || !transient);
+            let mut stage = Stage::new(b.base(base, a, prefetch)?)?;
+            // The Docker shim may already be streaming the base into tmpfs.
+            if opts.docker_source || transient {
+                stage.base_layers = 0;
+            }
+            initial[i] = Some(stage);
         }
     }
     let mut results = vec![None; stages.len()];
     for i in used {
+        b.gzip_level = if exported[i] {
+            export_level
+        } else {
+            export_level.map(|_| 1)
+        };
         let definition = &stages[i];
         let base = &bases[i];
         opts.log(format_args!("[flashbake] stage {i} FROM {base}"));
@@ -712,7 +757,7 @@ pub fn build(
                     _ => false,
                 })
         {
-            b.executor.prepare(store, &stage.image)?;
+            b.executor.prepare(store, &stage.image, stage.base_layers)?;
         }
         let mut catalog = Catalog::default();
         for (n, op) in definition.instructions.iter().enumerate() {

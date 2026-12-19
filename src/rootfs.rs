@@ -336,13 +336,17 @@ fn remove(p: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn extract(store: &Store, desc: &Descriptor, root: &Path, overlay: bool) -> Result<()> {
+fn layer_reader(store: &Store, desc: &Descriptor, ahead: bool) -> Result<Box<dyn Read>> {
     let reader = store.reader(desc)?;
-    let reader: Box<dyn Read> = if desc.size >= 512 * 1024 && overlay {
-        Box::new(ReadAhead::new(reader))
+    if ahead && desc.size >= 512 * 1024 {
+        Ok(Box::new(ReadAhead::new(reader)))
     } else {
-        reader
-    };
+        Ok(reader)
+    }
+}
+
+pub fn extract(store: &Store, desc: &Descriptor, root: &Path, overlay: bool) -> Result<()> {
+    let reader = layer_reader(store, desc, overlay)?;
     if let Some(changes) = unpack(store, desc, root, overlay, reader)? {
         changes.save(&index_path(store, desc)?)?;
     }
@@ -536,6 +540,54 @@ fn stage_directories(
         }
     }
     Ok(dir)
+}
+
+/// Flashbake writes each path once in a native RUN or COPY layer. If that
+/// layer contains the requested regular file, its header is authoritative.
+/// Imported layers can contain duplicate entries and need the general path.
+pub fn with_stage_file<T>(
+    store: &Store,
+    layer: &Descriptor,
+    path: &Path,
+    copy: impl FnOnce(&tar::Header, &mut dyn Read) -> Result<T>,
+) -> Result<Option<T>> {
+    let index = index_path(store, layer)?;
+    let mut changes = if index.try_exists()? {
+        if !Changes::scan(store, layer)?
+            .entries
+            .iter()
+            .any(|(p, n, ..)| p == path && matches!(n, Node::File))
+        {
+            return Ok(None);
+        }
+        None
+    } else {
+        Some(Changes::default())
+    };
+    let mut archive = tar::Archive::new(layer_reader(store, layer, true)?);
+    let mut output = None;
+    for entry in archive.entries()? {
+        let mut entry = entry?;
+        let name = clean(&entry.path()?)?;
+        if name == path && entry.header().entry_type().is_file() {
+            let header = entry.header().clone();
+            output = Some(copy(&header, &mut entry)?);
+            break;
+        }
+        if let Some(changes) = &mut changes {
+            changes.record(name, &mut entry, None)?;
+        }
+    }
+    // A gzip checksum error must not publish a reusable COPY cache entry.
+    std::io::copy(&mut archive.into_inner(), &mut std::io::sink())?;
+    // The fallback needs this index to look in earlier layers. Avoid
+    // decompressing the whole top layer a second time on a miss.
+    if output.is_none()
+        && let Some(changes) = changes
+    {
+        changes.save(&index)?;
+    }
+    Ok(output)
 }
 
 /// Resolve exact artifacts from newest layer to oldest. A common multi-stage

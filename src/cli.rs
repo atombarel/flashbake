@@ -30,14 +30,17 @@ pub struct Cli {
 pub enum Action {
     /// Build a Dockerfile. By default publish to the local Flashbake store.
     Build(Box<Build>),
-    /// Fetch image metadata and compressed blobs, without any build steps.
+    /// Fetch a base image. Linux also extracts its layers for future builds.
     Pull {
         image: String,
         #[arg(long)]
         platform: Option<String>,
-        /// On Linux also prepare the base filesystem for future RUN steps.
+        /// Explicitly request extraction (the default on Linux).
         #[arg(long)]
         unpack: bool,
+        /// Fetch only metadata and compressed layers, without extracting them.
+        #[arg(long, conflicts_with = "unpack")]
+        no_unpack: bool,
     },
     /// Import an OCI archive or a modern docker save archive into the local store.
     Load {
@@ -104,6 +107,8 @@ pub struct Build {
     #[arg(short, long, action=clap::ArgAction::Set, num_args=0..=1, require_equals=true, default_value_t=false, default_missing_value="true")]
     pub quiet: bool,
 }
+const DEFAULT_GZIP_LEVEL: u8 = 2;
+
 impl Build {
     pub fn args(&self) -> Vars {
         self.args
@@ -121,6 +126,7 @@ impl Build {
     }
     pub fn export(&self) -> Result<Export> {
         let mut out = Export::default();
+        let mut level = None;
         if let Some(raw) = &self.output {
             if !raw.contains('=') {
                 out.kind = if raw == "-" { "tar" } else { "local" }.into();
@@ -132,11 +138,18 @@ impl Build {
                         "type" => out.kind = value.to_owned(),
                         "dest" => out.dest = Some(value.into()),
                         "compression" => {
-                            out.gzip = match value {
-                                "gzip" => true,
-                                "uncompressed" => false,
+                            out.gzip_level = match value {
+                                "gzip" => Some(DEFAULT_GZIP_LEVEL),
+                                "uncompressed" => None,
                                 _ => bail!("unsupported compression {value}"),
                             }
+                        }
+                        "compression-level" => {
+                            let n = value
+                                .parse::<u8>()
+                                .context("invalid gzip compression level")?;
+                            ensure!(n <= 9, "gzip compression level must be in 0..=9");
+                            level = Some(n);
                         }
                         _ => bail!("unsupported output option {key}"),
                     }
@@ -157,20 +170,24 @@ impl Build {
         if out.kind == "oci" || out.kind == "tar" {
             out.dest.get_or_insert_with(|| "-".into());
         }
+        if level.is_some() {
+            ensure!(out.gzip_level.is_some(), "compression-level requires gzip");
+            out.gzip_level = level;
+        }
         Ok(out)
     }
 }
 pub struct Export {
     pub kind: String,
     pub dest: Option<PathBuf>,
-    pub gzip: bool,
+    pub gzip_level: Option<u8>,
 }
 impl Default for Export {
     fn default() -> Self {
         Self {
             kind: "store".into(),
             dest: None,
-            gzip: true,
+            gzip_level: Some(DEFAULT_GZIP_LEVEL),
         }
     }
 }

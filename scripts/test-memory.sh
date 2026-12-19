@@ -12,7 +12,7 @@ work=$(mktemp -d /var/tmp/flashbake-cgroup-XXXXXXXX)
 trap 'rm -rf "$work"' EXIT
 chmod 0755 "$work"
 install -d -o "$user" -m 0700 "$work/base"
-runuser -u "$user" -- env FLASHBAKE_CACHE="$work/base" "$bin" pull node:24-alpine
+runuser -u "$user" -- env FLASHBAKE_CACHE="$work/base" "$bin" pull --no-unpack node:24-alpine
 for limit in 192 1024; do
     dest="$work/$limit"
     install -d -o "$user" -m 0700 "$dest" "$dest/v2"
@@ -20,7 +20,7 @@ for limit in 192 1024; do
     systemd-run --quiet --collect --wait --pipe \
         -p "User=$user" -p "MemoryMax=${limit}M" -p MemorySwapMax=0 \
         --setenv=FLASHBAKE_ENGINE=native --setenv=FLASHBAKE_OFFLINE=1 \
-        --setenv=FLASHBAKE_TIMINGS=1 --setenv="FLASHBAKE_CACHE=$dest" \
+        --setenv=FLASHBAKE_SNAPSHOTTER=tmpfs --setenv=FLASHBAKE_TIMINGS=1 --setenv="FLASHBAKE_CACHE=$dest" \
         "$bin" build --network=none -o "type=oci,dest=$dest/app.tar" "$PWD/examples/node" \
         >"$work/$limit.log" 2>&1 || { cat "$work/$limit.log"; exit 1; }
     echo "MemoryMax=${limit}M"

@@ -4,26 +4,15 @@ Flashbake construit des images OCI à partir de Dockerfiles. Le moteur Rust fonc
 
 **État du projet** — Version 0.1.0 expérimentale, validée sur Linux x86-64. La compatibilité couvre les commandes et instructions décrites ci-dessous. La parité avec toutes les variantes de Docker et Buildx reste partielle.
 
-[Résultats Linux et temps bruts](benchmarks/README.md) · [Graphique interactif](benchmarks/report.html) · [Protocole reproductible](benchmarks/method.md)
+## Construire sans Docker
 
-## Quand passe-t-on sous 50 ms ?
+Sous Linux, `flashbake build -t mon-app .` récupère les bases manquantes depuis le registre. Dès qu’un `RUN` nécessite leur système de fichiers, Flashbake extrait les couches sur disque et les [réutilise entre les builds](#mémoire-et-cache-de-la-base). Un `pull` préalable est facultatif.
 
-Sur le LXC Linux x86-64 testé, six des neuf scénarios passent sous 50 ms en médiane et au p95 pour une archive OCI complète. Pour cet export, le cache Flashbake contient au départ uniquement la référence, la configuration et les couches compressées de la base. Chaque chiffre ci-dessous est la médiane de 20 exécutions. La colonne Docker mesure `docker build` avec BuildKit et la même sortie.
-
-| Premier build | Sortie | Flashbake | Docker |
-| --- | --- | ---: | ---: |
-| Alpine, `COPY` de 8 octets | Archive OCI | 20 ms | 363 ms |
-| Alpine, deux étapes et deux `RUN` | Archive OCI | 46 ms | 640 ms |
-| Même multi-stage, base dans les deux moteurs | Image chargée dans Docker | 164 ms | 626 ms |
-| Même multi-stage, base uniquement dans Docker | Image chargée dans Docker | 203 ms | 631 ms |
-| Node, deux `RUN`, base dans les deux moteurs | Image chargée dans Docker | 612 ms | 751 ms |
-| Node, deux `RUN`, base uniquement dans Docker | Image chargée dans Docker | 1 099 ms | 790 ms |
-
-Le transfert de Node depuis Docker rend le premier build plus lent quand le cache Flashbake est vide. Pour des builds répétés sur un runner persistant, [préextraire la base](#mémoire-et-cache-de-la-base) évite de répéter la décompression. Sur le cas Node en sortie OCI, la préparation hors ligne prend 403 ms et le build suivant, sans étape en cache, prend 102 ms en médiane. Le détail du [test mémoire](benchmarks/memory.md) sépare ce coût de celui du build.
+Les [anciennes mesures](benchmarks/README.md) datent du cache de base compressé. Elles excluaient le téléchargement initial et certaines utilisaient le stockage Docker. Pour comparer les deux moteurs de bout en bout, chacun doit partir de son propre cache vide, récupérer les mêmes bases depuis le registre et produire la même sortie, par exemple une archive OCI. Le temps total inclut le téléchargement, l’extraction, le build et l’export.
 
 ## Essayer sur Linux x86-64
 
-Depuis le répertoire où se trouve l’archive. Le paquet standard contient le binaire glibc utilisé pour les mesures. Le paquet `flashbake-linux-amd64-musl.tar.gz` contient un binaire statique et les mêmes exemples.
+Depuis le répertoire où se trouve l’archive. Le paquet standard contient le binaire glibc. Le paquet `flashbake-linux-amd64-musl.tar.gz` contient un binaire statique et les mêmes exemples.
 
 ```sh
 tar -xzf flashbake-linux-amd64.tar.gz
@@ -35,7 +24,7 @@ FLASHBAKE_OFFLINE=1 flashbake build -t demo:hello -o type=oci,dest=hello.tar exa
 flashbake inspect demo:hello
 ```
 
-Le premier `pull` télécharge les blobs compressés et la configuration pour la plateforme choisie. Le build écrit une archive complète. Les Dockerfiles composés de métadonnées et de `COPY` ne demandent ni runtime ni privilèges particuliers.
+Le premier `pull` prépare la base hors contexte de build. L’extraction sous Linux utilise `unshare` et les mappages d’identifiants décrits ci-dessous. Si les espaces de noms sont indisponibles, `flashbake pull --no-unpack alpine:3.22` suffit pour cet exemple. Un build composé de métadonnées et de `COPY` peut produire l’archive sans runtime ni privilèges particuliers.
 
 Pour `RUN`, installer les dépendances Linux. Exemple Debian 13 dans une machine de développement ou un runner de confiance.
 
@@ -157,28 +146,40 @@ export FLASHBAKE_BUILDX="$tools/docker-buildx"
 
 Flashbake démarre `buildkitd` avec `rootlesskit` sous un utilisateur ordinaire, puis l’arrête en fin d’invocation. Sous root, `buildkitd` est lancé directement. `BUILDKIT_HOST` permet de choisir un worker existant. Ce chemin possède son propre cache et ne bénéficie pas des temps du moteur Rust. Les bases présentes uniquement dans le stockage natif ou dans Docker ne sont pas publiées automatiquement au worker.
 
+## Compression des couches
+
+Le moteur natif compresse en gzip au niveau 2 les nouvelles couches de l’image finale, y compris celles héritées d’une étape locale par `FROM`. Les couches des étapes qui servent uniquement de source à `COPY --from` restent au niveau 1. Les couches des images de base ne sont pas recompressées.
+
+```sh
+flashbake build -o type=oci,dest=image.tar,compression=gzip,compression-level=6 .
+```
+
+`compression-level` accepte les niveaux 0 à 9. Le niveau 0 conserve le format gzip. Pour produire des couches tar sans enveloppe gzip, utiliser `compression=uncompressed` sans préciser de niveau. Changer de niveau peut entraîner une nouvelle exécution des instructions qui produisent les couches concernées.
+
 ## Mémoire et cache de la base
 
-Sous Linux, `flashbake pull` seul conserve la configuration, les références et les blobs compressés. Pour éviter de redécompresser une base volumineuse au prochain changement du Dockerfile, `--unpack` construit en plus un index et des répertoires persistants pour ses couches. Ce travail est réalisé une fois, sans contexte, sans Dockerfile et sans résultat de build. Les deux états de départ sont [mesurés séparément](benchmarks/memory.md).
+Sous Linux, `flashbake pull` conserve les blobs compressés pour l’export et prépare par défaut un répertoire extrait et un index par couche. Les couches sont identifiées par leur digest et partagées entre images. Une mise à jour de la base ne demande d’extraire que les couches manquantes. Les deux représentations occupent de la place sur disque et le cache ne se purge pas automatiquement.
+
+Depuis un registre, Flashbake télécharge jusqu’à quatre couches simultanément. Sous Linux, `pull` et les builds natifs qui ont besoin d’un système de fichiers pour `RUN` peuvent extraire deux couches en parallèle pendant les téléchargements suivants. Chaque nouvelle couche doit passer la vérification de taille et de SHA-256 avant son extraction. L’ordre d’application reste celui du manifeste, même quand les téléchargements se terminent dans un autre ordre. Si une couche échoue, Flashbake conserve les couches valides et laisse la référence précédente intacte.
 
 ```sh
 flashbake pull node:24-alpine
-FLASHBAKE_OFFLINE=1 flashbake pull --unpack node:24-alpine
 FLASHBAKE_OFFLINE=1 flashbake build --network=none -t demo:node examples/node
 ```
 
-Lors d’un `RUN`, les couches manquantes peuvent être extraites dans un tmpfs privé. Sa taille maximale par build est la moitié de la mémoire disponible estimée au lancement du worker. Sur Linux, Flashbake lit `MemAvailable` et tient compte des limites `memory.high` et `memory.max` visibles dans la hiérarchie cgroup v2. Le tmpfs ne réserve pas cette mémoire à l’avance. Les couches trop grandes passent sur disque. Un manque de place pendant l’extraction déclenche une nouvelle extraction sur disque, avant de lancer la commande.
+`pull --unpack` reste accepté sous Linux. Pour télécharger uniquement les blobs et la configuration, utiliser `pull --no-unpack` (comportement par défaut hors Linux). Cette option laisse les répertoires déjà extraits en place. Un build natif ultérieur qui exécute un `RUN` prépare la base manquante sur disque, même avec `--no-cache`. Le raccourci `docker build` connecté au moteur Docker conserve sa stratégie d’import temporaire.
+
+Les couches intermédiaires produites par le build peuvent être extraites dans un tmpfs privé. Sa taille maximale par build est la moitié de la mémoire disponible estimée au lancement du worker. Sur Linux, Flashbake lit `MemAvailable` et tient compte des limites `memory.high` et `memory.max` visibles dans la hiérarchie cgroup v2. Le tmpfs ne réserve pas cette mémoire à l’avance. Les couches trop grandes passent sur disque. Un manque de place pendant l’extraction déclenche une nouvelle extraction sur disque, avant de lancer la commande.
 
 | Réglage | Effet |
 | --- | --- |
 | `FLASHBAKE_TIMINGS=1` | Affiche les phases, la limite du tmpfs et les octets qu’il contient en fin de build. Cette dernière mesure exclut les processus, les tampons et le cache du noyau. |
 | `FLASHBAKE_TMPFS_MIB=4096` | Remplace le calcul automatique par un plafond explicite de 4 Gio. Le noyau continue à appliquer ses limites. Ajuster en fonction du nombre de builds concurrents et des besoins des commandes. |
+| `FLASHBAKE_SNAPSHOTTER=tmpfs` | Lors du build, préfère le tmpfs aussi pour les bases sans répertoire extrait. Pour un cache temporaire, associer ce réglage à `pull --no-unpack` ou lancer directement le build. |
 | `FLASHBAKE_SNAPSHOTTER=disk` | Désactive le tmpfs des couches. Les répertoires extraits restent dans le cache. |
 | `FLASHBAKE_SYNC_OVERLAY=1` | Force un OverlayFS classique. Par défaut, le répertoire temporaire d’écriture de chaque `RUN` utilise [le mode volatile du noyau](https://docs.kernel.org/filesystems/overlayfs.html#volatile-mount) quand il est disponible. Il n’est jamais réutilisé après un arrêt brutal. |
 
 Le plafond du tmpfs concerne les couches en lecture. Les modifications d’un `RUN` utilisent un répertoire temporaire distinct sur le stockage du cache. Les étapes achevées sont enregistrées sous forme de couches OCI.
-
-Sur Node 24, le budget automatique a autorisé 1 978 Mio et les couches ont occupé 170 Mio en médiane. Les vingt builds ont évité une extraction sur disque. Le pic médian mesuré dans un cgroup dédié est de 211 Mio en mode automatique contre 231 Mio avec un tmpfs limité à 64 Mio et 245 Mio avec les couches sur disque. Ce [pic](benchmarks/memory.md) inclut aussi les pages de fichiers imputées au build par Linux. Il varie avec la pression mémoire et les commandes exécutées.
 
 ## Reproductibilité et limites
 
@@ -187,7 +188,7 @@ Sur Node 24, le budget automatique a autorisé 1 978 Mio et les couches ont occu
 - À la première absence de cache `RUN`, un processus avec espace de montages privé prépare les couches et démarre un conteneur `crun` par instruction. Les écritures et suppressions sont converties en couches OCI, sans incorporer les montages de cache.
 - `--no-cache` recalcule les étapes. Il conserve les bases, les index, les snapshots et les montages persistants. `--pull` force la consultation du registre. `FLASHBAKE_OFFLINE=1` bloque les opérations de registre et le moteur de compatibilité. Il laisse possible l’utilisation du stockage Docker par le raccourci.
 - **Réseau et sécurité** — `--network=none` place les `RUN` natifs dans un espace réseau distinct. Par défaut et en mode `host`, ils partagent le réseau du builder. `FLASHBAKE_OFFLINE=1` seul n’isole pas les commandes. Exécuter uniquement des Dockerfiles, bases et contextes de confiance. Ce prototype ne fournit ni isolation multi-tenant, ni quotas CPU/mémoire des `RUN`, ni garantie de parité complète des politiques de sécurité Docker.
-- L’historique, les horodatages, les digests, la compression, les messages de progression, les métadonnées de build et les attestations peuvent différer de BuildKit. Les tests comparent les résultats observables des cas documentés. Les 50 ms ne constituent pas une garantie pour un autre Dockerfile, une autre base ou un chargement Docker.
+- L’historique, les horodatages, les digests, la compression, les messages de progression, les métadonnées de build et les attestations peuvent différer de BuildKit. Les tests comparent les résultats observables des cas documentés.
 
 ## Compiler et vérifier
 
@@ -204,10 +205,11 @@ cargo test --release --locked
 ./scripts/test-compat.sh
 ./scripts/test-docker.sh
 ./scripts/test-registry.sh
+./scripts/test-pipeline.py
 ./scripts/test-examples.sh
 ```
 
-Les tests natifs demandent `crun` et téléchargent les bases nécessaires. `test-compat.sh` vérifie le moteur de compatibilité, les secrets, un cache local externe et l’export multiarchitecture. `test-docker.sh` crée des tags temporaires sur un moteur Docker de test. `test-registry.sh` démarre un registre local avec `docker-registry`, `curl` et Python 3. `test-examples.sh` vérifie les cinq exemples sans Docker. L’option `--docker` de `test-examples.sh` et de `test-compat.sh` contrôle aussi le résultat via `docker run`. Sur une machine de test systemd avec cgroup v2, `sudo ./scripts/test-memory.sh tester` compare les sorties à 192 Mio et 1 Gio pour le compte ordinaire `tester`. Depuis une archive binaire, définir `FLASHBAKE_BIN=bin/flashbake` pour lancer les scripts.
+Les tests natifs demandent `crun` et téléchargent les bases nécessaires. `test-compat.sh` vérifie le moteur de compatibilité, les secrets, un cache local externe et l’export multiarchitecture. `test-docker.sh` crée des tags temporaires sur un moteur Docker de test. `test-registry.sh` démarre un registre local avec `docker-registry`, `curl` et Python 3. `test-pipeline.py` simule un registre local qui bloque la première couche jusqu’à l’extraction de la cinquième et vérifie aussi le rejet des couches invalides. `test-examples.sh` vérifie les cinq exemples sans Docker. L’option `--docker` de `test-examples.sh` et de `test-compat.sh` contrôle aussi le résultat via `docker run`. Sur une machine de test systemd avec cgroup v2, `sudo ./scripts/test-memory.sh tester` compare les sorties à 192 Mio et 1 Gio pour le compte ordinaire `tester`. Depuis une archive binaire, définir `FLASHBAKE_BIN=bin/flashbake` pour lancer les scripts.
 
 Le script `scripts/package.py` assemble les deux binaires amd64 déjà compilés, les exemples et les sources. Il compare le binaire glibc aux empreintes des mesures présentes. Pour refaire un paquet avec un autre binaire, fournir un nouveau jeu de mesures ou archiver les anciens JSON hors de `benchmarks/`.
 

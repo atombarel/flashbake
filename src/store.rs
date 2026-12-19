@@ -373,13 +373,13 @@ impl Store {
         Ok(d)
     }
 
-    pub fn make_layer<F>(&self, gzip: bool, append: F) -> Result<Layer>
+    pub fn make_layer<F>(&self, gzip_level: Option<u8>, append: F) -> Result<Layer>
     where
         F: FnOnce(&mut tar::Builder<&mut dyn Write>) -> Result<()>,
     {
         let mut blob = self.temp()?;
-        let diff_id = if gzip {
-            let mut encoder = GzEncoder::new(&mut blob, Compression::fast());
+        let diff_id = if let Some(level) = gzip_level {
+            let mut encoder = GzEncoder::new(&mut blob, Compression::new(level.into()));
             let mut uncompressed = DigestWriter::new(&mut encoder);
             let mut tar = tar::Builder::new(&mut uncompressed as &mut dyn Write);
             append(&mut tar)?;
@@ -393,7 +393,7 @@ impl Store {
             tar.into_inner()?;
             blob.digest()
         };
-        let media = if gzip {
+        let media = if gzip_level.is_some() {
             format!("{LAYER}+gzip")
         } else {
             LAYER.to_owned()

@@ -80,6 +80,25 @@ fn blob(root: &Path, d: &Value) -> Vec<u8> {
 }
 
 #[test]
+fn pull_extraction_flags() {
+    let lab = Lab::new("FROM scratch");
+    lab.build();
+    lab.fails(&["pull", "--unpack", "--no-unpack", "demo"]);
+    lab.ok(&["pull", "--no-unpack", "demo"]);
+    assert_eq!(
+        fs::read_dir(lab.path("store/v2/snapshots"))
+            .unwrap()
+            .count(),
+        0
+    );
+    #[cfg(not(target_os = "linux"))]
+    {
+        lab.ok(&["pull", "demo"]);
+        lab.fails(&["pull", "--unpack", "demo"]);
+    }
+}
+
+#[test]
 fn closed_pipes_allow_text_but_reject_truncated_archives() {
     fn closed_pipe() -> Stdio {
         let (reader, writer) = std::io::pipe().unwrap();
@@ -306,6 +325,79 @@ fn cross_stage_cache_tracks_changed_content() {
     assert_ne!(first, lab.build().stdout);
     lab.ok(&["build", "-o", "out", "ctx"]);
     assert_eq!(fs::read_to_string(lab.path("out/app")).unwrap(), "def");
+}
+
+#[test]
+fn streamed_stage_copy_matches_general_copy_and_cache() {
+    let lab = Lab::new("");
+    // Cross multiple read-ahead boundaries with data that doesn't compress well.
+    let mut x = 1729u32;
+    let bytes: Vec<_> = (0..1_500_001)
+        .map(|_| {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as u8
+        })
+        .collect();
+    fs::write(lab.path("ctx/tool"), bytes).unwrap();
+    for (flags, dest) in [
+        ("", "/bin/renamed"),
+        ("--link --chown=42:43 --chmod=0711", "/nested/bin/"),
+    ] {
+        let copy = |source: &str| {
+            let recipe = format!(
+                "FROM scratch AS build\n\
+                 COPY --chown=12:13 --chmod=0751 tool /out/tool\n\
+                 FROM scratch\n\
+                 COPY --from=build {flags} {source} {dest}\n"
+            );
+            lab.write("ctx/Dockerfile", &recipe);
+            let result = lab
+                .command()
+                .env("FLASHBAKE_TIMINGS", "1")
+                .args(["build", "--no-cache", "-t", "demo", "ctx"])
+                .output()
+                .unwrap();
+            let logs = String::from_utf8_lossy(&result.stderr);
+            assert!(result.status.success(), "{logs}");
+            assert_eq!(
+                logs.contains("stream stage file"),
+                source == "/out/tool",
+                "{logs}"
+            );
+            let key = hex::encode(Sha256::digest(b"docker.io/library/demo:latest"));
+            let root = lab.path(&format!("store/v2/images/{key}"));
+            let index: Value =
+                serde_json::from_slice(&fs::read(root.join("index.json")).unwrap()).unwrap();
+            let manifest: Value =
+                serde_json::from_slice(&blob(&root, &index["manifests"][0])).unwrap();
+            manifest["layers"][0].clone()
+        };
+        // A glob exercises the existing materialized path. The tar headers
+        // and compressed output must match even when the binary is renamed.
+        assert_eq!(copy("/out/to*"), copy("/out/tool"));
+        let hit = lab.ok(&["build", "ctx"]);
+        assert!(String::from_utf8_lossy(&hit.stderr).contains("CACHED COPY /out/tool"));
+    }
+}
+
+#[test]
+fn stage_copy_falls_back_for_older_files_and_links() {
+    let lab = Lab::new(
+        "FROM scratch AS build\nCOPY tool /older\nCOPY folder/ /folder/\nFROM scratch\nCOPY --from=build /older /first\nCOPY --from=build /folder/alias /second\n",
+    );
+    lab.write("ctx/tool", "one");
+    lab.write("ctx/folder/tool", "two");
+    symlink("tool", lab.path("ctx/folder/alias")).unwrap();
+    lab.ok(&["build", "-o", "out", "ctx"]);
+    assert_eq!(fs::read(lab.path("out/first")).unwrap(), b"one");
+    assert_eq!(fs::read(lab.path("out/second")).unwrap(), b"two");
+    lab.write(
+        "ctx/Dockerfile",
+        "FROM scratch AS build\nCOPY tool /tool\nFROM scratch\nCOPY --from=build /tool /.wh.forbidden\n",
+    );
+    lab.fails(&["build", "ctx"]);
 }
 
 #[test]
@@ -556,6 +648,60 @@ fn docker_compatible_entrypoints_go_to_the_native_cli() {
                 .len(),
             1
         );
+    }
+}
+
+#[test]
+fn gzip_levels_follow_from_ancestry_and_separate_cache_entries() {
+    let lab = Lab::new(
+        "FROM scratch AS source\nCOPY data /source\n\
+         FROM scratch AS base\nCOPY data /parent\n\
+         FROM base\nCOPY --from=source /source /child",
+    );
+    lab.write("ctx/data", &"compression test\n".repeat(8192));
+    let build = |suffix: &str| {
+        let out = format!("type=oci,dest=image.tar{suffix}");
+        let result = lab.ok(&["build", "-t", "demo", "-o", &out, "ctx"]);
+        let root = tempdir().unwrap();
+        tar::Archive::new(fs::File::open(lab.path("image.tar")).unwrap())
+            .unpack(root.path())
+            .unwrap();
+        let index: Value =
+            serde_json::from_slice(&fs::read(root.path().join("index.json")).unwrap()).unwrap();
+        let manifest: Value =
+            serde_json::from_slice(&blob(root.path(), &index["manifests"][0])).unwrap();
+        (
+            manifest["layers"].clone(),
+            String::from_utf8(result.stderr).unwrap(),
+        )
+    };
+    let (default, _) = build("");
+    let config = lab.inspect("demo");
+    let (two, log) = build(",compression-level=2,compression=gzip");
+    assert_eq!(default, two);
+    assert_eq!(log.matches("CACHED COPY").count(), 3);
+    let (six, log) = build(",compression=gzip,compression-level=6");
+    assert!(log.contains("CACHED COPY data /source"), "{log}");
+    assert_eq!(log.matches("BUILT COPY").count(), 2);
+    assert_eq!(config["rootfs"], lab.inspect("demo")["rootfs"]);
+    for i in 0..2 {
+        assert_ne!(two[i]["digest"], six[i]["digest"]);
+    }
+    assert_eq!(build(",compression-level=6").0, six);
+    assert_eq!(build("").0, default);
+    for invalid in [
+        "compression-level=10",
+        "compression-level=-1",
+        "compression-level=x",
+        "compression=uncompressed,compression-level=0",
+        "compression-level=1,compression=uncompressed",
+    ] {
+        lab.fails(&[
+            "build",
+            "-o",
+            &format!("type=oci,dest=out.tar,{invalid}"),
+            "ctx",
+        ]);
     }
 }
 

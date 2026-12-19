@@ -5,17 +5,52 @@ cd "$(dirname "$0")/.."
 bin=$(realpath "${FLASHBAKE_BIN:-target/release/flashbake}")
 [ "$(uname -s)" = Linux ]
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/flashbake-native-XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
+cleanup() {
+    if [ "$(id -u)" -ne 0 ] && [ -d "$work/store" ]; then
+        unshare --map-root-user --map-auto -- rm -rf "$work/store" "$work/direct"
+    fi
+    rm -rf "$work"
+}
+trap cleanup EXIT
 export FLASHBAKE_ENGINE=native FLASHBAKE_CACHE="$work/store"
 unset DOCKER_HOST DOCKER_CONTEXT BUILDKIT_HOST FLASHBAKE_OFFLINE
-"$bin" pull alpine:3.22
+unset FLASHBAKE_SNAPSHOTTER FLASHBAKE_TMPFS_MIB
+"$bin" pull --no-unpack alpine:3.22
 export FLASHBAKE_OFFLINE=1
 for d in steps images indexes snapshots; do
     test -z "$(ls -A "$FLASHBAKE_CACHE/v2/$d")"
 done
 test "$(find "$FLASHBAKE_CACHE/v2/blobs/sha256" -type f | wc -l)" = 2
-mkdir "$work/ctx"
 cd "$work"
+cp -R store direct
+"$bin" pull alpine:3.22
+set -- store/v2/snapshots/*
+test "$#" = 1
+test -f "$1/etc/alpine-release"
+test -f "store/v2/indexes/${1##*/}"
+base_inode=$(stat -c %i "$1/etc/alpine-release")
+for d in steps images; do
+    test -z "$(ls -A "store/v2/$d")"
+done
+# A complete pull needs neither a registry nor a worker on the next invocation.
+PATH=/nonexistent "$bin" pull --unpack alpine:3.22
+mkdir ctx
+# Build from blobs alone, including a parent stage with no RUN.
+(
+    export FLASHBAKE_CACHE="$work/direct"
+    printf 'FROM alpine:3.22\nLABEL demo=ok\n' >ctx/Dockerfile
+    PATH=/nonexistent "$bin" build -q ctx >/dev/null
+    test -z "$(ls -A direct/v2/snapshots)"
+    printf 'FROM alpine:3.22 AS parent\nCOPY input /input\nFROM parent\nRUN cat /input > /result\n' >ctx/Dockerfile
+    echo first >ctx/input
+    "$bin" build --network=none -q ctx >/dev/null
+    base="direct/v2/snapshots/${1##*/}/etc/alpine-release"
+    inode=$(stat -c %i "$base")
+    echo second >ctx/input
+    "$bin" build --network=none --no-cache -q -o type=local,dest=updated ctx >/dev/null
+    test "$(cat updated/result)" = second
+    test "$(stat -c %i "$base")" = "$inode"
+)
 printf 'abc\n' >ctx/input
 cat >ctx/Dockerfile <<'EOF'
 FROM alpine:3.22
@@ -40,7 +75,14 @@ test "$(grep -c 'BUILT RUN' first.log)" = 3
 build -o type=oci,dest=second.tar 2>second.log
 cmp first.tar second.tar
 test "$(grep -c 'CACHED RUN' second.log)" = 3
+# RUN cache entries respect the output encoding and remain reusable per level.
+build -o type=oci,dest=level6.tar,compression-level=6 2>level6.log
+test "$(grep -c 'BUILT RUN' level6.log)" = 3
+build -o type=oci,dest=level2.tar,compression-level=2 2>level2.log
+test "$(grep -c 'CACHED RUN' level2.log)" = 3
+cmp first.tar level2.tar
 build --no-cache --build-arg TEXT=two -o type=local,dest=out 2>fresh.log
+test "$(stat -c %i "$1/etc/alpine-release")" = "$base_inode"
 test "$(cat out/msg)" = two:abc
 test "$(cat out/previous)" = one:abc
 test ! -e out/etc/alpine-release
@@ -95,8 +137,6 @@ COPY --from=compiler /app/dist/ .
 RUN test ! -f deleted && test "$(cat file alias second)" = "$(printf 'keep\nkeep\nadded')"
 EOF
 build -q -f ctx/Directory >/dev/null
-FLASHBAKE_TIMINGS=1 "$bin" pull --unpack alpine:3.22 >pull.log 2>&1
-test -n "$(find "$FLASHBAKE_CACHE/v2/snapshots" -mindepth 1 -maxdepth 1 -type d -print -quit)"
 build -q --no-cache -f ctx/Directory >direct.id
 FLASHBAKE_SNAPSHOTTER=disk build -q --no-cache -f ctx/Directory >disk.id
 cmp direct.id disk.id

@@ -136,13 +136,16 @@ fn main() -> Result<()> {
             image,
             platform,
             unpack,
+            no_unpack,
         } => {
+            let unpack = unpack || (cfg!(target_os = "linux") && !no_unpack);
             ensure!(
                 !unpack || cfg!(target_os = "linux"),
                 "pull --unpack requires Linux"
             );
             let store = Store::open()?;
             let arch = registry::arch(platform.as_deref())?;
+            let executor = runtime::Executor::default();
             let base = registry::base(
                 &store,
                 &image,
@@ -150,11 +153,13 @@ fn main() -> Result<()> {
                 !cli::offline(),
                 cli::offline(),
                 false,
-                None,
+                unpack.then_some(&executor),
             )?;
             #[cfg(target_os = "linux")]
             if unpack {
-                runtime::Executor::default().unpack(&store, &base)?;
+                executor.unpack(&store, &base).context(
+                    "preparing the base filesystem (use pull --no-unpack for blobs only)",
+                )?;
             }
             cli::line(format_args!(
                 "{image} linux/{arch} ({} layers)",

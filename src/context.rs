@@ -1,7 +1,7 @@
 //! Select files without following symlinks out of the build context.
 use crate::{
     rootfs::{Catalog, clean, resolve},
-    store::{DigestWriter, Image, Layer, Store, key},
+    store::{Descriptor, DigestWriter, Image, Layer, Store, key},
 };
 use anyhow::{Context, Result, bail, ensure};
 use globset::{GlobBuilder, GlobMatcher};
@@ -38,6 +38,18 @@ impl<R: Read> Read for CheckedReader<R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         let n = self.input.read(buf)?;
         self.digest.write_all(&buf[..n])?;
+        Ok(n)
+    }
+}
+
+// A decompressor may return a short block anywhere. Feed the tar writer
+// the same full reads as a regular file so gzip produces identical bytes.
+struct ArtifactReader<'a>(io::Take<&'a mut dyn Read>);
+
+impl Read for ArtifactReader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.0.limit().min(buf.len() as u64) as usize;
+        self.0.read_exact(&mut buf[..n])?;
         Ok(n)
     }
 }
@@ -235,6 +247,110 @@ pub struct Copy {
     pub from: Option<String>,
 }
 
+impl Copy {
+    fn destination<'a>(
+        &self,
+        store: &Store,
+        image: &Image,
+        cache: &'a mut Catalog,
+        empty: &'a Catalog,
+    ) -> Result<(&'a Catalog, PathBuf, u32, u32)> {
+        let named = self
+            .owner
+            .as_ref()
+            .is_some_and(|s| s.split(':').any(|v| v.parse::<u32>().is_err()));
+        let catalog = if !self.link || named {
+            cache.update(store, image)?;
+            &*cache
+        } else {
+            empty
+        };
+        let (uid, gid, _) = catalog.owner(self.owner.as_deref().unwrap_or(""), true)?;
+        let view = if self.link { empty } else { catalog };
+        let dest = view.destination(&self.dest)?;
+        Ok((view, dest, uid, gid))
+    }
+
+    /// Stream one exact artifact directly into the destination tar. No
+    /// temporary file, source image catalog, or second decompression pass.
+    pub fn stream_file(
+        &self,
+        store: &Store,
+        layer: &Descriptor,
+        image: &Image,
+        cache: &mut Catalog,
+        gzip_level: Option<u8>,
+    ) -> Result<Option<Layer>> {
+        let [src] = self.sources.as_slice() else {
+            return Ok(None);
+        };
+        if src.contains(['*', '?', '[']) || src.is_empty() {
+            return Ok(None);
+        }
+        let source = clean(Path::new(src))?;
+        let Some(name) = source.file_name() else {
+            return Ok(None);
+        };
+        crate::rootfs::with_stage_file(store, layer, &source, |header, contents| {
+            let _elapsed = crate::timing::start("stream stage file");
+            let empty = Catalog::default();
+            let (view, mut target, uid, gid) = self.destination(store, image, cache, &empty)?;
+            if self.dest.ends_with('/') || view.is_dir(&target) {
+                target.push(name);
+            }
+            let mut parents = BTreeMap::new();
+            add_parents(&mut parents, view, &target, uid, gid)?;
+            let mut h = tar::Header::new_gnu();
+            if self.owner.is_some() {
+                h.set_uid(uid.into());
+                h.set_gid(gid.into());
+            } else {
+                h.set_uid(header.uid()?);
+                h.set_gid(header.gid()?);
+            }
+            // Match the permission mask used by tar::Entry::unpack_in.
+            h.set_mode(self.mode.unwrap_or(header.mode()? & 0o777));
+            h.set_mtime(0);
+            h.set_size(header.size()?);
+            store.make_layer(gzip_level, |tar| {
+                for dir in parents.values() {
+                    dir.append_checked(tar, None)?;
+                }
+                let input = ArtifactReader(contents.take(header.size()?));
+                tar.append_data(&mut h, &target, input)?;
+                Ok(())
+            })
+        })
+    }
+}
+
+fn add_parents(
+    items: &mut BTreeMap<PathBuf, Item>,
+    view: &Catalog,
+    path: &Path,
+    uid: u32,
+    gid: u32,
+) -> Result<()> {
+    ensure!(
+        !path
+            .iter()
+            .any(|c| c.as_encoded_bytes().starts_with(b".wh.")),
+        "COPY destination reserved for OCI whiteouts"
+    );
+    for parent in path.ancestors().skip(1) {
+        if parent.as_os_str().is_empty() || items.contains_key(parent) || view.is_dir(parent) {
+            break;
+        }
+        ensure!(
+            !view.exists(parent),
+            "COPY cannot create a directory over {}",
+            parent.display()
+        );
+        items.insert(parent.to_owned(), Item::dir(parent.to_owned(), uid, gid));
+    }
+    Ok(())
+}
+
 pub struct ContextFiles<'a> {
     pub root: &'a Path,
     pub ignore: &'a Ignore,
@@ -300,27 +416,15 @@ impl ContextFiles<'_> {
         cache: &mut Catalog,
         spec: &Copy,
         no_cache: bool,
-        gzip: bool,
+        gzip_level: Option<u8>,
     ) -> Result<(Layer, bool)> {
         let mut files = Vec::new();
         for source in &spec.sources {
             files.extend(self.expand(source)?);
         }
         ensure!(!files.is_empty(), "COPY requires at least one source");
-        let named = spec
-            .owner
-            .as_ref()
-            .is_some_and(|s| s.split(':').any(|v| v.parse::<u32>().is_err()));
         let empty = Catalog::default();
-        let catalog = if !spec.link || named {
-            cache.update(self.store, image)?;
-            &*cache
-        } else {
-            &empty
-        };
-        let (uid, gid, _) = catalog.owner(spec.owner.as_deref().unwrap_or(""), true)?;
-        let view = if spec.link { &empty } else { catalog };
-        let dest = view.destination(&spec.dest)?;
+        let (view, dest, uid, gid) = spec.destination(self.store, image, cache, &empty)?;
         let as_dir = spec.dest.ends_with('/') || view.is_dir(&dest) || files.len() > 1;
         let mut items = BTreeMap::new();
         for (original, file) in files {
@@ -348,26 +452,7 @@ impl ContextFiles<'_> {
                 } else {
                     target.clone()
                 };
-                ensure!(
-                    !path
-                        .iter()
-                        .any(|c| c.as_encoded_bytes().starts_with(b".wh.")),
-                    "COPY destination reserved for OCI whiteouts"
-                );
-                for parent in path.ancestors().skip(1) {
-                    if parent.as_os_str().is_empty()
-                        || items.contains_key(parent)
-                        || view.is_dir(parent)
-                    {
-                        break;
-                    }
-                    ensure!(
-                        !view.exists(parent),
-                        "COPY cannot create a directory over {}",
-                        parent.display()
-                    );
-                    items.insert(parent.to_owned(), Item::dir(parent.to_owned(), uid, gid));
-                }
+                add_parents(&mut items, view, &path, uid, gid)?;
                 let is_root = dir && e.path() == file;
                 let owner = if is_root || spec.owner.is_some() {
                     (uid, gid)
@@ -382,10 +467,15 @@ impl ContextFiles<'_> {
                 items.insert(path, item);
             }
         }
-        self.layer(items.into_values().collect(), gzip, no_cache)
+        self.layer(items.into_values().collect(), gzip_level, no_cache)
     }
 
-    pub fn layer(&self, items: Vec<Item>, gzip: bool, no_cache: bool) -> Result<(Layer, bool)> {
+    pub fn layer(
+        &self,
+        items: Vec<Item>,
+        gzip_level: Option<u8>,
+        no_cache: bool,
+    ) -> Result<(Layer, bool)> {
         // Hash bytes, not timestamps. Identical contexts in different checkouts share a cache.
         let mut inputs = Vec::new();
         for item in &items {
@@ -400,11 +490,11 @@ impl ContextFiles<'_> {
             };
             inputs.push((&item.path, item.mode, item.uid, item.gid, source));
         }
-        let id = key(("copy-v3", gzip, &inputs))?;
+        let id = key(("copy-v3", gzip_level, &inputs))?;
         if !no_cache && let Some(layer) = self.store.cached_step(&id)? {
             return Ok((layer, true));
         }
-        let layer = self.store.make_layer(gzip, |tar| {
+        let layer = self.store.make_layer(gzip_level, |tar| {
             for (item, (_, _, _, _, source)) in items.iter().zip(&inputs) {
                 item.append_checked(tar, Some(source))?;
             }

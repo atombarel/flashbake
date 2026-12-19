@@ -10,7 +10,12 @@ use oci_client::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, time::Duration};
+use std::{
+    collections::HashMap,
+    fs,
+    sync::{Mutex, mpsc},
+    time::Duration,
+};
 
 pub fn arch(platform: Option<&str>) -> Result<&'static str> {
     match platform.unwrap_or(std::env::consts::ARCH) {
@@ -169,26 +174,97 @@ struct Base {
     docker_id: Option<String>,
 }
 
+fn descriptor(d: &OciDescriptor) -> Result<Descriptor> {
+    Ok(Descriptor {
+        media_type: d.media_type.clone(),
+        digest: d.digest.clone(),
+        size: d.size.try_into()?,
+    })
+}
+
 fn fetch(
     store: &Store,
     client: &Client,
     image: &Reference,
     d: &OciDescriptor,
-) -> Result<Descriptor> {
-    let desc = Descriptor {
-        media_type: d.media_type.clone(),
-        digest: d.digest.clone(),
-        size: d.size.try_into()?,
-    };
-    if !store.has(&desc)? {
+    desc: &Descriptor,
+) -> Result<()> {
+    if !store.has(desc)? {
         let mut writer = store.temp()?;
         client.pull_blob(image, d, &mut writer)?;
-        store.finish(writer, &desc.media_type, Some(&desc))?;
+        store.finish(writer, &desc.media_type, Some(desc))?;
     }
-    Ok(desc)
+    Ok(())
 }
 
-fn download(store: &Store, reference: &Reference, arch: &str) -> Result<Base> {
+// The manifest owns the order. The queue only carries references to verified
+// blobs, so a slow layer never holds up a subsequent download or extraction.
+fn transfer(
+    store: &Store,
+    layers: &[Descriptor],
+    fetch: impl Fn(usize) -> Result<()> + Sync,
+    unpack: Option<&crate::runtime::Executor>,
+) -> Result<()> {
+    let mut seen = HashMap::new();
+    let mut jobs = Vec::new();
+    for (i, layer) in layers.iter().enumerate() {
+        if let Some(previous) = seen.insert(&layer.digest, layer) {
+            ensure!(
+                previous == layer,
+                "conflicting descriptors for {}",
+                layer.digest
+            );
+        } else {
+            jobs.push(i);
+        }
+    }
+    let count = jobs.len().min(4);
+    let pending = Mutex::new(jobs.into_iter());
+    std::thread::scope(|scope| {
+        let (send, ready) = mpsc::channel();
+        for _ in 0..count {
+            let send = send.clone();
+            let pending = &pending;
+            let fetch = &fetch;
+            scope.spawn(move || {
+                loop {
+                    let Some(i) = pending.lock().unwrap().next() else {
+                        break;
+                    };
+                    let result = fetch(i)
+                        .with_context(|| format!("fetching {}", layers[i].digest))
+                        .map(|()| &layers[i]);
+                    if result.is_err() {
+                        // Allow in-flight requests to finish, but start no new ones.
+                        *pending.lock().unwrap() = Vec::new().into_iter();
+                    }
+                    if send.send(result).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(send);
+        #[cfg(target_os = "linux")]
+        if let Some(executor) = unpack {
+            return executor.unpack_layers(store, ready.into_iter());
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = (store, unpack);
+        for layer in ready {
+            layer?;
+        }
+        Ok(())
+    })
+}
+
+fn download(
+    store: &Store,
+    reference: &Reference,
+    arch: &str,
+    unpack: Option<&crate::runtime::Executor>,
+    path: &std::path::Path,
+) -> Result<Image> {
     let (client, auth) = client(reference, arch);
     let (manifest, digest, index) = client.pull_image_manifest_and_list_digest(reference, &auth)?;
     if let Some(expected) = reference.digest() {
@@ -197,30 +273,41 @@ fn download(store: &Store, reference: &Reference, arch: &str) -> Result<Base> {
             "unexpected manifest digest for {reference}"
         );
     }
-    let mut layers = Vec::new();
-    let config = fetch(store, &client, reference, &manifest.config)?;
-    for group in manifest.layers.chunks(4) {
-        std::thread::scope(|scope| -> Result<()> {
-            let jobs: Vec<_> = group
-                .iter()
-                .map(|d| scope.spawn(|| fetch(store, &client, reference, d)))
-                .collect();
-            for job in jobs {
-                layers.push(
-                    job.join()
-                        .map_err(|_| anyhow::anyhow!("layer download failed"))??,
-                );
-            }
-            Ok(())
-        })?;
-    }
-    Ok(Base {
+    let config = descriptor(&manifest.config)?;
+    fetch(store, &client, reference, &manifest.config, &config)?;
+    let image = Image {
+        config: serde_json::from_slice(&store.read(&config)?)?,
+        layers: manifest
+            .layers
+            .iter()
+            .map(descriptor)
+            .collect::<Result<_>>()?,
+        docker_layers: 0,
+    };
+    image.validate(arch)?;
+    transfer(
+        store,
+        &image.layers,
+        |i| {
+            fetch(
+                store,
+                &client,
+                reference,
+                &manifest.layers[i],
+                &image.layers[i],
+            )
+        },
+        unpack,
+    )?;
+    let item = Base {
         config,
-        layers,
+        layers: image.layers.clone(),
         digest,
         index_digest: index,
         docker_id: None,
-    })
+    };
+    atomic(path, &serde_json::to_vec(&item)?)?;
+    Ok(image)
 }
 
 pub fn local(store: &Store, name: &str) -> Result<Option<Image>> {
@@ -355,12 +442,14 @@ pub fn base(
             !offline,
             "base image {name} is missing from the offline cache for linux/{arch}"
         );
-        (
-            download(store, &reference, arch)
-                .with_context(|| format!("pulling {name} for linux/{arch}"))?,
-            true,
-            false,
+        return download(
+            store,
+            &reference,
+            arch,
+            if docker_source { None } else { prefetch },
+            &path,
         )
+        .with_context(|| format!("pulling {name} for linux/{arch}"));
     };
     let image = Image {
         config: serde_json::from_slice(&store.read(&item.config)?)?,

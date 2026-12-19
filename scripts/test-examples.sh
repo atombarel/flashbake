@@ -26,8 +26,8 @@ cleanup() {
 trap cleanup EXIT
 export FLASHBAKE_ENGINE=native FLASHBAKE_CACHE="$work/store"
 unset FLASHBAKE_OFFLINE
-"$bin" pull --unpack alpine:3.22
-"$bin" pull --unpack node:24-alpine
+"$bin" pull alpine:3.22
+"$bin" pull node:24-alpine
 export FLASHBAKE_OFFLINE=1
 mkdir "$work/check"
 for name in hello multistage extended node npm; do
