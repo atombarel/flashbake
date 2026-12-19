@@ -1,0 +1,454 @@
+{
+  "environment": {
+    "date": "2026-12-19T18:39:15Z",
+    "kernel": "7.0.14-25-pve",
+    "cpu": "AMD Ryzen 7 5800X 8-Core Processor",
+    "cpus": 4,
+    "docker": "29.10.2",
+    "buildx": "github.com/docker/buildx v0.39.1 334b63fe2bb0f0e89a8fd067704a0d113f57ec25",
+    "buildkit": "NAME/NODE     DRIVER/ENDPOINT   STATUS    BUILDKIT   PLATFORMS\ndefault*      docker                                 \n \\_ default    \\_ default       running   v0.35.2    linux/amd64 (+3)",
+    "arch": "x86_64",
+    "base": {
+      "config": {
+        "mediaType": "application/vnd.oci.image.config.v1+json",
+        "digest": "sha256:4b444e65387d720c34e85ca9a6ae6b1c232d0d02d23f874dbaf8779a34c35359",
+        "size": 10171
+      },
+      "layers": [
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:95e67d9a68c49a4851abf3fb57c4ce47e2062edebb16dd0a4bd711b40f37a13b",
+          "size": 29929815
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:7d197462993f33434d3afb5392c133d6ba30a00b8a6fa230e8d52ab765cf3c35",
+          "size": 1330
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:94de3baf1e1de5adb246dd0b0795bbcc5d3137c4dc68431f133b720d2f5f8e7f",
+          "size": 6443069
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:3383318ae9c41b0268f03fe72e2efb40ebff0ed0bb87ad884defafe6f1eb429e",
+          "size": 1261754
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:1e12a0b738719f4374dc7d624ef76e7184cdab03c1a80c0559092b890724d08d",
+          "size": 8207713
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:1782b809e72de740b3959008c11532543826bea826b82e28b0582352546924aa",
+          "size": 1312157
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:0f1f6d062cefce825b5df7195aa6853ded4c57855236359dc213230d4a369453",
+          "size": 116
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:a7fa6ac99ccd2e0e2f1a52798b2633385439e8571e44a1761f53eaabaf2092c4",
+          "size": 3142
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:b9658c7bf477d8ff72c139cdbf89379fb5b17c3b1bd23e600c1570782426a24f",
+          "size": 120251283
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:c70626a1460f3e3f86449bc16d3fff0a984530ef1947055846f2da54f7d21a53",
+          "size": 10450
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:216fad7436335f2300d3da3691a159d2ceb86835fd00cfd297bf9759bebc8c2e",
+          "size": 168
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:090254e1d214bfab7f15b8b1533eef0fcc70204ae6e495d893bb644918e17027",
+          "size": 6171
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:2189c7097eedae6559612fce925cddd37ce1ef01d4bc126a00cf6b0ecf0d279f",
+          "size": 186
+        }
+      ],
+      "digest": "sha256:6114b760ee2297b648beb51c25a7beb32c5096e4a7c20d9f74191a58f6206934",
+      "index_digest": "sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a"
+    },
+    "flashbake_binary": "sha256:46fcc8933178c94aabc6439d8d7d61383ea56b5128edb816b2c10bea40c96377",
+    "samples": 10,
+    "flashbake_uid": 1000,
+    "exporter": "type=oci,compression=gzip",
+    "provenance": false,
+    "network": "none",
+    "mode": "oci",
+    "base_name": "postgres:17",
+    "docker_base_id": "sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a",
+    "docker_base_diff_ids": [
+      "sha256:5b11032656790007429937b1b817bd11c005fbae30d9dc7733e7fadbe47c8f92",
+      "sha256:168acee54227dedc442f53919141a7a6a330e95a58157c24e55ee0a5b03ba03c",
+      "sha256:56d90fb613ae2d6f29f4a92e9da82c5a65a64a55bd2d1ae3c9992e4d4cef2f27",
+      "sha256:dae1c4f46d3d43fadd356ffc17976493d44496a0831be52ddce2a5bad7b0b181",
+      "sha256:fc0bd0c1ffabb11465410d4ffbf68a5e176858c1fa990c704a60c48208d62481",
+      "sha256:bafdc540ca4b52ee33f490fb79ac52ac5045e39aec2abeef8a2e0e5c5fe889be",
+      "sha256:5860da12e6c698a66222f03fc68cd001e95377230543d4a8cb4095c75fc5c559",
+      "sha256:df06401d8a3ddd0bb044dd8c1ad529d83af21f992ecfee0f4b6f38e02e240efa",
+      "sha256:9a13ea56145d927a56445c9b349dc1fa071359372f48802f3b32c5422b9329d3",
+      "sha256:cce326b9d0295be07afc3c79e21abefd75452f7e62824f764503f6d1719d443b",
+      "sha256:e16bb3dfe6e9fc5e1785f9b7dbd989969d57f23dbf2c95c6761d18e8c2c40cc0",
+      "sha256:f44f6a2fb0d928836d1bc9633f49f7600f3cc27d347376b3f41e3bfec19b638c",
+      "sha256:77f67185d6c470700b926e993f7474729fc089cba5036d4e519ea3f0703d1947"
+    ],
+    "script_sha256": "sha256:101f44132b6e7d1ad31b34abd77a47b1fc21b8f4abf56cceb26d16935e4da058",
+    "flashbake_version": "flashbake 0.1.0",
+    "crun": "crun version 1.21",
+    "kernel_page_cache_flushed": false,
+    "duration": "spawn to exit including output; verification and cache preparation excluded"
+  },
+  "cases": {
+    "pub-postgres": {
+      "dockerfile": "FROM postgres:17\nCOPY initdb/ /docker-entrypoint-initdb.d/\nRUN chmod 0644 /docker-entrypoint-initdb.d/*.sql \\\n && localedef -i fr_FR -c -f UTF-8 -A /usr/share/locale/locale.alias fr_FR.UTF-8\nENV LANG=fr_FR.utf8 POSTGRES_DB=app\n",
+      "verified_files": 2,
+      "config_and_files_digest": "sha256:09ede8b363ddd3eb63bbd2ec1aa7dd489a113e83815a45273549a7c617fa08bb",
+      "argv": {
+        "flashbake": [
+          "$ROOT/target/release/flashbake",
+          "build",
+          "--provenance=false",
+          "--network=none",
+          "--progress=plain",
+          "-t",
+          "flashbake-bench:amd64",
+          "-o",
+          "type=oci,dest=$WORK/build/flashbake.tar,compression=gzip",
+          "$WORK/build/pub-postgres"
+        ],
+        "docker": [
+          "docker",
+          "build",
+          "--provenance=false",
+          "--network=none",
+          "--progress=plain",
+          "-t",
+          "flashbake-bench:amd64",
+          "-o",
+          "type=oci,dest=$WORK/build/docker.tar,compression=gzip",
+          "$WORK/build/pub-postgres"
+        ]
+      },
+      "trace": {
+        "base_only": {
+          "flashbake": "[flashbake] stage 0 FROM postgres:17\n[flashbake] BUILT COPY initdb/ /docker-entrypoint-initdb.d/\n[flashbake] BUILT RUN /bin/sh -c chmod 0644 /docker-entrypoint-initdb.d/*.sql  && localedef -i fr_FR -c -f UTF-8 -A /usr/share/locale/locale.alias fr_FR.UTF-8\n[flashbake] ENV\n[flashbake] sha256:27f03f4bc8b0979bda90d2cad61b87fe2b8f4b44c5b2e9cf24fedab06bb1581f docker.io/library/flashbake-bench:amd64\n",
+          "docker": "#0 building with \"default\" instance using docker driver\n\n#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 266B done\n#1 DONE 0.0s\n\n#2 [internal] load metadata for docker.io/library/postgres:17\n#2 DONE 0.0s\n\n#3 [internal] load .dockerignore\n#3 transferring context: 2B done\n#3 DONE 0.0s\n\n#4 [1/3] FROM docker.io/library/postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a\n#4 resolve docker.io/library/postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a 0.0s done\n#4 ...\n\n#5 [internal] load build context\n#5 transferring context: 246B done\n#5 DONE 0.0s\n\n#4 [1/3] FROM docker.io/library/postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a\n#4 DONE 0.2s\n\n#6 [2/3] COPY initdb/ /docker-entrypoint-initdb.d/\n#6 DONE 0.1s\n\n#7 [3/3] RUN chmod 0644 /docker-entrypoint-initdb.d/*.sql  && localedef -i fr_FR -c -f UTF-8 -A /usr/share/locale/locale.alias fr_FR.UTF-8\n#7 DONE 0.9s\n\n#8 exporting to oci image format\n#8 exporting layers\n#8 exporting layers 0.2s done\n#8 exporting manifest sha256:3d83ae9eac3f47f87c8d42d9ca4e2761cb20256510ca8f44c7efd0f7efe69a4d 0.0s done\n#8 exporting config sha256:bcd19ddd690bc0e5645940cd73fa9fc4e20a00fa78991d1514ece491a1a38449 0.0s done\n#8 sending tarball\n#8 sending tarball 1.9s done\n#8 DONE 2.1s\n"
+        },
+        "warm": {
+          "flashbake": "[flashbake] stage 0 FROM postgres:17\n[flashbake] CACHED COPY initdb/ /docker-entrypoint-initdb.d/\n[flashbake] CACHED RUN /bin/sh -c chmod 0644 /docker-entrypoint-initdb.d/*.sql  && localedef -i fr_FR -c -f UTF-8 -A /usr/share/locale/locale.alias fr_FR.UTF-8\n[flashbake] ENV\n[flashbake] sha256:27f03f4bc8b0979bda90d2cad61b87fe2b8f4b44c5b2e9cf24fedab06bb1581f docker.io/library/flashbake-bench:amd64\n",
+          "docker": "#0 building with \"default\" instance using docker driver\n\n#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 266B done\n#1 DONE 0.0s\n\n#2 [internal] load metadata for docker.io/library/postgres:17\n#2 DONE 0.0s\n\n#3 [internal] load .dockerignore\n#3 transferring context: 2B done\n#3 DONE 0.0s\n\n#4 [1/3] FROM docker.io/library/postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a\n#4 resolve docker.io/library/postgres:17@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a 0.0s done\n#4 DONE 0.0s\n\n#5 [internal] load build context\n#5 transferring context: 68B done\n#5 DONE 0.0s\n\n#6 [2/3] COPY initdb/ /docker-entrypoint-initdb.d/\n#6 CACHED\n\n#7 [3/3] RUN chmod 0644 /docker-entrypoint-initdb.d/*.sql  && localedef -i fr_FR -c -f UTF-8 -A /usr/share/locale/locale.alias fr_FR.UTF-8\n#7 CACHED\n\n#8 exporting to oci image format\n#8 exporting layers done\n#8 exporting manifest sha256:558788d83d87d729185f1e1f10b13858681c01d31e1843c2cee258ae3dd9d3d1 0.0s done\n#8 exporting config sha256:882c74c4c78ace8d57c2d9be75e0be4b2acf0b3bd1219869869d56d910dad65e done\n#8 sending tarball\n#8 sending tarball 1.8s done\n#8 DONE 1.9s\n"
+        }
+      },
+      "base_only": {
+        "ms": {
+          "flashbake": [
+            1918.333,
+            1848.413,
+            1858.845,
+            1840.746,
+            1848.49,
+            1833.661,
+            1939.799,
+            1834.312,
+            1845.021,
+            1850.861
+          ],
+          "docker": [
+            3554.139,
+            3404.149,
+            3588.441,
+            3558.805,
+            3544.657,
+            3771.691,
+            3501.868,
+            3454.138,
+            3525.219,
+            3359.884
+          ]
+        },
+        "summary": {
+          "flashbake": {
+            "p50": 1848.452,
+            "p95": 1939.799,
+            "min": 1833.661,
+            "max": 1939.799
+          },
+          "docker": {
+            "p50": 3534.938,
+            "p95": 3771.691,
+            "min": 3359.884,
+            "max": 3771.691
+          }
+        },
+        "audit": [
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 0
+            }
+          }
+        ],
+        "docker_builder_empty_before_each_build": true,
+        "flashbake_base_blobs_only_before_each_build": true,
+        "flashbake_empty_before_each_build": false
+      },
+      "warm": {
+        "ms": {
+          "flashbake": [
+            71.162,
+            71.188,
+            71.301,
+            71.222,
+            72.607,
+            71.991,
+            71.934,
+            71.147,
+            71.55,
+            71.165
+          ],
+          "docker": [
+            2115.882,
+            2017.151,
+            2123.734,
+            2049.079,
+            2430.849,
+            2036.827,
+            2132.184,
+            2043.308,
+            2057.125,
+            2352.005
+          ]
+        },
+        "summary": {
+          "flashbake": {
+            "p50": 71.261,
+            "p95": 72.607,
+            "min": 71.147,
+            "max": 72.607
+          },
+          "docker": {
+            "p50": 2086.503,
+            "p95": 2430.849,
+            "min": 2017.151,
+            "max": 2430.849
+          }
+        },
+        "audit": [
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            },
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            }
+          },
+          {
+            "docker": {
+              "bytes": 168326144,
+              "cached": 2
+            },
+            "flashbake": {
+              "bytes": 168785920,
+              "cached": 2
+            }
+          }
+        ],
+        "docker_builder_empty_before_each_build": false,
+        "flashbake_base_blobs_only_before_each_build": false,
+        "flashbake_empty_before_each_build": false
+      }
+    }
+  }
+}

@@ -1,0 +1,418 @@
+{
+  "environment": {
+    "date": "2026-12-19T18:41:58Z",
+    "kernel": "7.0.14-25-pve",
+    "cpu": "AMD Ryzen 7 5800X 8-Core Processor",
+    "cpus": 4,
+    "docker": "29.10.2",
+    "buildx": "github.com/docker/buildx v0.39.1 334b63fe2bb0f0e89a8fd067704a0d113f57ec25",
+    "buildkit": "NAME/NODE     DRIVER/ENDPOINT   STATUS    BUILDKIT   PLATFORMS\ndefault*      docker                                 \n \\_ default    \\_ default       running   v0.35.2    linux/amd64 (+3)",
+    "arch": "x86_64",
+    "base": {
+      "config": {
+        "mediaType": "application/vnd.oci.image.config.v1+json",
+        "digest": "sha256:9bae33b05e4e159803d2ad714fecbda886969dce7ca369216dece578cad664c1",
+        "size": 3042
+      },
+      "layers": [
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:1da3cb2f93f2ca3c5bdaf4c024a7f1ebd717938d20c858e4be4b9aa81fc8608c",
+          "size": 49312314
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:68b64c51cda3d04397bcf5742a29a9a1ba7adcfd18a376bacb8d114ed64cbd5a",
+          "size": 25638637
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:ec935196e6a095bdd6ac865248321ea4fd33424071fe14264cd33900f8ae6212",
+          "size": 67797999
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:cd6b31ea4633e156e104ba957c37e29f4e6d880222f0130b90108570442ad860",
+          "size": 102322246
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:2129e38f8eb91140cd022167d69ad764919cb78de3d2c70efd48c5e6b1b48f98",
+          "size": 60293286
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:547e989301353b555d27ccfb0e4081fa9ee30e43ce5c3e57100b4603676d58cd",
+          "size": 126
+        },
+        {
+          "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+          "digest": "sha256:4f4fb700ef54461cfa02571ae0db9a0dc1e0cdb5577484a6d75e68dc38e8acc1",
+          "size": 32
+        }
+      ],
+      "digest": "sha256:54b6b88db6fe375c6676625d87d668273f85c6d09153635d0cbba89cba7a207a",
+      "index_digest": "sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80"
+    },
+    "flashbake_binary": "sha256:46fcc8933178c94aabc6439d8d7d61383ea56b5128edb816b2c10bea40c96377",
+    "samples": 10,
+    "flashbake_uid": 1000,
+    "exporter": "type=oci,compression=gzip",
+    "provenance": false,
+    "network": "none",
+    "mode": "oci",
+    "base_name": "golang:1.25",
+    "docker_base_id": "sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80",
+    "docker_base_diff_ids": [
+      "sha256:035cd7d3804a752eeecd4b7c854615080ca7e254f399188c2e25ff08928b6e7d",
+      "sha256:bfbbad6e30bd8e70452351f8162aad7d533a87e0b9d8bc9b194cfc67730ace53",
+      "sha256:ff650be09e8cb2710ef030a0cb18aae3eb30666342bbf72d7a05851ee7c31b97",
+      "sha256:b291286646f656d483a2680fdb9b9c7c965e827e1087a489a1f0b9c730b52ddc",
+      "sha256:b2fa6852ca3126152f0b8e37ec1c9318fd684702c72caa36bcbb66b83ff4af4f",
+      "sha256:39d2aad846da9a50ccd61e588f1346cf01f70c5a362bfa2573643791605e978a",
+      "sha256:5f70bf18a086007016e948b04aed3b82103a36bea41755b6cddfaf10ace3c6ef"
+    ],
+    "script_sha256": "sha256:101f44132b6e7d1ad31b34abd77a47b1fc21b8f4abf56cceb26d16935e4da058",
+    "flashbake_version": "flashbake 0.1.0",
+    "crun": "crun version 1.21",
+    "kernel_page_cache_flushed": false,
+    "duration": "spawn to exit including output; verification and cache preparation excluded"
+  },
+  "cases": {
+    "pub-golang": {
+      "dockerfile": "FROM golang:1.25 AS build\nENV CGO_ENABLED=0 GOTOOLCHAIN=local\nWORKDIR /src\nCOPY go.mod main.go ./\nRUN --mount=type=cache,target=/root/.cache/go-build \\\n    go build -trimpath -ldflags=-buildid= -o /out/hello .\n\nFROM scratch\nCOPY --from=build /out/hello /hello\nUSER 65532:65532\nENTRYPOINT [\"/hello\"]\n",
+      "verified_files": 1,
+      "config_and_files_digest": "sha256:ff373e711b332e9e1b2d3934c588c16f5079b5cb55d9b75fc82299f2b17d5130",
+      "argv": {
+        "flashbake": [
+          "$ROOT/target/release/flashbake",
+          "build",
+          "--provenance=false",
+          "--network=none",
+          "--progress=plain",
+          "-t",
+          "flashbake-bench:amd64",
+          "-o",
+          "type=oci,dest=$WORK/build/flashbake.tar,compression=gzip",
+          "$WORK/build/pub-golang"
+        ],
+        "docker": [
+          "docker",
+          "build",
+          "--provenance=false",
+          "--network=none",
+          "--progress=plain",
+          "-t",
+          "flashbake-bench:amd64",
+          "-o",
+          "type=oci,dest=$WORK/build/docker.tar,compression=gzip",
+          "$WORK/build/pub-golang"
+        ]
+      },
+      "trace": {
+        "base_only": {
+          "flashbake": "[flashbake] stage 0 FROM golang:1.25\n[flashbake] ENV\n[flashbake] BUILT WORKDIR /src\n[flashbake] BUILT COPY go.mod main.go ./\n[flashbake] BUILT RUN /bin/sh -c go build -trimpath -ldflags=-buildid= -o /out/hello .\n[flashbake] stage 1 FROM scratch\n[flashbake] BUILT COPY /out/hello /hello\n[flashbake] USER\n[flashbake] ENTRYPOINT\n[flashbake] sha256:5f4c871dc9ae9bd420c04fc9b3e5a0901ee78fbbdf4d10ac855b3916c3737cae docker.io/library/flashbake-bench:amd64\n",
+          "docker": "#0 building with \"default\" instance using docker driver\n\n#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 338B done\n#1 DONE 0.0s\n\n#2 [internal] load metadata for docker.io/library/golang:1.25\n#2 DONE 0.0s\n\n#3 [internal] load .dockerignore\n#3 transferring context: 2B done\n#3 DONE 0.0s\n\n#4 [internal] load build context\n#4 DONE 0.0s\n\n#5 [build 1/4] FROM docker.io/library/golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80\n#5 resolve docker.io/library/golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80\n#5 resolve docker.io/library/golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80 0.0s done\n#5 DONE 0.2s\n\n#4 [internal] load build context\n#4 transferring context: 521B done\n#4 DONE 0.1s\n\n#6 [build 2/4] WORKDIR /src\n#6 DONE 0.7s\n\n#7 [build 3/4] COPY go.mod main.go ./\n#7 DONE 0.1s\n\n#8 [build 4/4] RUN --mount=type=cache,target=/root/.cache/go-build     go build -trimpath -ldflags=-buildid= -o /out/hello .\n#8 DONE 6.9s\n\n#9 [stage-1 1/1] COPY --from=build /out/hello /hello\n#9 DONE 0.0s\n\n#10 exporting to oci image format\n#10 exporting layers\n#10 exporting layers 0.4s done\n#10 exporting manifest sha256:cb6ad19f67ac6c046e4b90aeccec1e0713e7184228fe4d22bc48c2a75bacd0f4 done\n#10 exporting config sha256:71d03f7853b175817920515f8b3fc0f1ce808e7bd18c7be6745fcf60b9c3a96b done\n#10 sending tarball 0.1s done\n#10 DONE 0.4s\n"
+        },
+        "warm": {
+          "flashbake": "[flashbake] stage 0 FROM golang:1.25\n[flashbake] ENV\n[flashbake] CACHED WORKDIR /src\n[flashbake] CACHED COPY go.mod main.go ./\n[flashbake] CACHED RUN /bin/sh -c go build -trimpath -ldflags=-buildid= -o /out/hello .\n[flashbake] stage 1 FROM scratch\n[flashbake] CACHED COPY /out/hello /hello\n[flashbake] USER\n[flashbake] ENTRYPOINT\n[flashbake] sha256:5f4c871dc9ae9bd420c04fc9b3e5a0901ee78fbbdf4d10ac855b3916c3737cae docker.io/library/flashbake-bench:amd64\n",
+          "docker": "#0 building with \"default\" instance using docker driver\n\n#1 [internal] load build definition from Dockerfile\n#1 transferring dockerfile: 338B done\n#1 DONE 0.0s\n\n#2 [internal] load metadata for docker.io/library/golang:1.25\n#2 DONE 0.0s\n\n#3 [internal] load .dockerignore\n#3 transferring context: 2B done\n#3 DONE 0.0s\n\n#4 [build 1/4] FROM docker.io/library/golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80\n#4 resolve docker.io/library/golang:1.25@sha256:699337d620559a59b4a2bb298ad59611e535d2ee755a34cf2d2a98f37578dc80 0.0s done\n#4 DONE 0.0s\n\n#5 [internal] load build context\n#5 transferring context: 54B done\n#5 DONE 0.0s\n\n#6 [build 3/4] COPY go.mod main.go ./\n#6 CACHED\n\n#7 [build 4/4] RUN --mount=type=cache,target=/root/.cache/go-build     go build -trimpath -ldflags=-buildid= -o /out/hello .\n#7 CACHED\n\n#8 [build 2/4] WORKDIR /src\n#8 CACHED\n\n#9 [stage-1 1/1] COPY --from=build /out/hello /hello\n#9 CACHED\n\n#10 exporting to oci image format\n#10 exporting layers done\n#10 exporting manifest sha256:9970f329f22c9f3e5167b41a92e5c8419d47cba3cf3887432a093fa2571b99cd done\n#10 exporting config sha256:6abdba42842a32661bf006a7e0ca2b9fc3f7cd6c1da86ae1a3788fbb6f009d73 done\n#10 sending tarball 0.0s done\n#10 DONE 0.1s\n"
+        }
+      },
+      "base_only": {
+        "ms": {
+          "flashbake": [
+            9201.447,
+            8520.622,
+            8683.44,
+            8914.962,
+            8764.794,
+            8896.041,
+            8986.288,
+            8833.13,
+            8712.292,
+            8589.539
+          ],
+          "docker": [
+            8530.459,
+            7320.03,
+            8619.643,
+            7730.596,
+            8854.547,
+            6963.4,
+            8505.93,
+            7815.518,
+            6877.601,
+            7024.367
+          ]
+        },
+        "summary": {
+          "flashbake": {
+            "p50": 8798.962,
+            "p95": 9201.447,
+            "min": 8520.622,
+            "max": 9201.447
+          },
+          "docker": {
+            "p50": 7773.057,
+            "p95": 8854.547,
+            "min": 6877.601,
+            "max": 8854.547
+          }
+        },
+        "audit": [
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 0
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 0
+            }
+          }
+        ],
+        "docker_builder_empty_before_each_build": true,
+        "flashbake_base_blobs_only_before_each_build": true,
+        "flashbake_empty_before_each_build": false
+      },
+      "warm": {
+        "ms": {
+          "flashbake": [
+            29.177,
+            29.44,
+            29.014,
+            29.666,
+            28.8,
+            29.429,
+            30.992,
+            29.577,
+            29.356,
+            29.063
+          ],
+          "docker": [
+            242.338,
+            239.97,
+            249.866,
+            248.715,
+            238.03,
+            232.325,
+            236.346,
+            234.198,
+            237.622,
+            242.17
+          ]
+        },
+        "summary": {
+          "flashbake": {
+            "p50": 29.392,
+            "p95": 30.992,
+            "min": 28.8,
+            "max": 30.992
+          },
+          "docker": {
+            "p50": 239.0,
+            "p95": 249.866,
+            "min": 232.325,
+            "max": 249.866
+          }
+        },
+        "audit": [
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            }
+          },
+          {
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            },
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            }
+          },
+          {
+            "docker": {
+              "bytes": 4651008,
+              "cached": 4
+            },
+            "flashbake": {
+              "bytes": 5474816,
+              "cached": 4
+            }
+          }
+        ],
+        "docker_builder_empty_before_each_build": false,
+        "flashbake_base_blobs_only_before_each_build": false,
+        "flashbake_empty_before_each_build": false
+      }
+    }
+  }
+}
