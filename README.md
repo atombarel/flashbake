@@ -8,7 +8,7 @@ Flashbake construit des images OCI à partir de Dockerfiles. Le moteur Rust fonc
 
 Sous Linux, `flashbake build -t mon-app .` récupère les bases manquantes depuis le registre. Dès qu’un `RUN` nécessite leur système de fichiers, Flashbake extrait les couches sur disque et les [réutilise entre les builds](#mémoire-et-cache-de-la-base). Un `pull` préalable est facultatif.
 
-Les [anciennes mesures](benchmarks/README.md) datent du cache de base compressé. Elles excluaient le téléchargement initial et certaines utilisaient le stockage Docker. Pour comparer les deux moteurs de bout en bout, chacun doit partir de son propre cache vide, récupérer les mêmes bases depuis le registre et produire la même sortie, par exemple une archive OCI. Le temps total inclut le téléchargement, l’extraction, le build et l’export.
+Les [mesures à froid et après modification du code](benchmarks/cold-warm/README.md) comparent Flashbake et Docker sur Go, Node et Python jusqu’à l’export OCI. Le premier build inclut le téléchargement et l’extraction de la base. Les [anciennes mesures](benchmarks/README.md) excluaient le téléchargement initial et certaines utilisaient le stockage Docker.
 
 ## Essayer sur Linux x86-64
 
