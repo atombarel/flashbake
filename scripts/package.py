@@ -19,7 +19,7 @@ def sha(path):
 
 
 def sources():
-    for tree in ("src", "tests", "examples", "scripts", "benchmarks", "ci"):
+    for tree in ("src", "tests", "examples", "scripts", "benchmarks", "ci", "docs"):
         for path in sorted((ROOT / tree).rglob("*")):
             if (
                 path.is_file()
@@ -42,7 +42,7 @@ def pack(stem, binary=None):
         files = [
             p
             for p in files
-            if p.parts[0] in ("examples", "README.md", "benchmarks", "ci")
+            if p.parts[0] in ("examples", "README.md", "benchmarks", "ci", "docs")
             or (p.parts[0] == "scripts" and p.name != "package.py")
         ]
     with (
