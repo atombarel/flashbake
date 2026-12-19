@@ -80,7 +80,7 @@ pub struct Image {
 impl Image {
     pub fn empty(arch: &str) -> Self {
         Self {
-            config: json!({"architecture":arch,"os":"linux","config":{},"rootfs":{"type":"layers","diff_ids":[]},"history":[]}),
+            config: json!({"architecture":arch,"os":"linux","config":{"WorkingDir":"/"},"rootfs":{"type":"layers","diff_ids":[]},"history":[]}),
             layers: Vec::new(),
             docker_layers: 0,
         }

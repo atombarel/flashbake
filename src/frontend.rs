@@ -252,7 +252,10 @@ impl Stage {
             }
             Op::Entrypoint(e) => {
                 if !self.cmd_set {
-                    self.image.config["config"]["Cmd"] = Value::Null;
+                    // BuildKit clears Cmd with omitempty: the key disappears.
+                    if let Some(config) = self.image.config["config"].as_object_mut() {
+                        config.remove("Cmd");
+                    }
                 }
                 self.image.config["config"]["Entrypoint"] = json!(self.command(&e.arguments)?);
                 "ENTRYPOINT"

@@ -32,6 +32,17 @@ BINARY = ROOT / "target/release/flashbake"
 BASE = "alpine:3.22"
 ALPINE_CASES = ["link", "copy", "mib", "tree", "run", "multi", "thirty"]
 NODE_CASES = ["node", "npm"]
+# Official images at their default (Debian) variant; one base per run.
+PUBLIC_CASES = {
+    "pub-node": "node:24-slim",
+    "pub-python": "python:3.13-slim",
+    "pub-golang": "golang:1.25",
+    "pub-nginx": "nginx:1.29",
+    "pub-postgres": "postgres:17",
+    "pub-redis": "redis:8",
+}
+# Final stage FROM scratch: the output does not inherit the base layers.
+SCRATCH_FINAL = {"pub-golang"}
 TAG = "flashbake-bench:amd64"
 STAMP = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
@@ -40,7 +51,7 @@ def digest(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def run(argv, *, env, user=None, timeout=180):
+def run(argv, *, env, user=None, timeout=900):
     opts = (
         {}
         if user is None
@@ -146,6 +157,9 @@ def docker_lab(work, base_name):
 
 
 def fixture(d, name):
+    if name in PUBLIC_CASES:
+        shutil.copytree(ROOT / "examples/public" / name.removeprefix("pub-"), d)
+        return
     if name in ("multi", *NODE_CASES):
         shutil.copytree(
             ROOT / "examples" / ("multistage" if name == "multi" else name), d
@@ -183,7 +197,7 @@ def fixture(d, name):
     (d / "Dockerfile").write_text("\n".join(recipe) + "\n")
 
 
-def verify(archive, base):
+def verify(archive, base, inherits=True):
     """Check all compressed & uncompressed digests plus runtime config and added files."""
     with tarfile.open(archive, "r:") as outer:
 
@@ -197,9 +211,9 @@ def verify(archive, base):
         manifest = json.loads(read(index["manifests"][0]))
         config = json.loads(read(manifest["config"]))
         assert config["os"] == "linux" and config["architecture"] == "amd64"
-        prefix = len(base["layers"])
+        prefix = len(base["layers"]) if inherits else 0
         assert [d["digest"] for d in manifest["layers"][:prefix]] == [
-            d["digest"] for d in base["layers"]
+            d["digest"] for d in base["layers"][:prefix]
         ]
         files = {}
         ids = config["rootfs"]["diff_ids"]
@@ -434,7 +448,7 @@ def benchmark(opts, work, docker_env, docker):
                         assert "BUILT" not in logs and "CACHED" in logs
                     if engine == "docker" and state == "warm":
                         assert " CACHED" in logs, logs
-                    decoded = verify(dest, base)
+                    decoded = verify(dest, base, name not in SCRATCH_FINAL)
                     if expected is None:
                         expected = decoded
                         row["verified_files"] = len(decoded["files"])
@@ -442,6 +456,9 @@ def benchmark(opts, work, docker_env, docker):
                             json.dumps(decoded, sort_keys=True).encode()
                         )
                     if expected != decoded:
+                        opts.out.with_suffix(".mismatch.json").write_text(
+                            json.dumps({"first": expected, engine: decoded}, indent=1)
+                        )
                         raise RuntimeError(
                             f"{name}/{state}/{engine} mismatch: {str(expected)[:900]} vs {str(decoded)[:900]}"
                         )
@@ -487,9 +504,15 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=["oci", "load", "docker-base"], default="oci")
     parser.add_argument("--out", type=Path)
     parser.add_argument(
-        "--cases", nargs="+", choices=ALPINE_CASES + NODE_CASES, default=ALPINE_CASES
+        "--cases",
+        nargs="+",
+        choices=ALPINE_CASES + NODE_CASES + list(PUBLIC_CASES),
+        default=ALPINE_CASES,
     )
     opts = parser.parse_args()
+    public = [c for c in opts.cases if c in PUBLIC_CASES]
+    if public and len(opts.cases) != 1:
+        parser.error("Run each public image case on its own (one base per store)")
     node = any(c in NODE_CASES for c in opts.cases)
     if node and any(c in ALPINE_CASES for c in opts.cases):
         parser.error(
@@ -497,8 +520,8 @@ if __name__ == "__main__":
         )
     if len(set(opts.cases)) != len(opts.cases):
         parser.error("Duplicate cases")
-    opts.base = "node:24-alpine" if node else BASE
-    prefix = "node-" if node else ""
+    opts.base = PUBLIC_CASES[public[0]] if public else "node:24-alpine" if node else BASE
+    prefix = f"{public[0]}-" if public else "node-" if node else ""
     opts.out = opts.out or ROOT / f"target/linux-amd64-{prefix}{opts.mode}.json"
     if (
         __debug__ is False

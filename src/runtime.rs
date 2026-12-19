@@ -354,7 +354,8 @@ mod linux {
         Ok(target)
     }
 
-    struct Mounted(PathBuf);
+    /// The merged root and its read-only layers, topmost first.
+    struct Mounted(PathBuf, Vec<PathBuf>);
     impl Drop for Mounted {
         fn drop(&mut self) {
             let _ = umount2(&self.0, MntFlags::MNT_DETACH);
@@ -382,6 +383,7 @@ mod linux {
         let short = lower.iter().map(|p| p.as_os_str().len() + 1).sum::<usize>() > 3500
             || dir.to_string_lossy().contains([',', ':', '\\']);
         let mut names = Vec::with_capacity(lower.len());
+        let lowers = lower.clone();
         for (i, path) in lower.iter().enumerate() {
             if short {
                 let alias = format!("l{i}");
@@ -419,7 +421,69 @@ mod linux {
         result.context(
             "mounting rootless OverlayFS (kernel and filesystem must support user namespaces)",
         )?;
-        Ok(Mounted(root))
+        Ok(Mounted(root, lowers))
+    }
+
+    /// The lower file a RUN saw at `rel`, honouring whiteouts and opaque
+    /// directories of the extracted snapshots.
+    fn visible_lower(lowers: &[PathBuf], rel: &Path) -> Option<PathBuf> {
+        for lower in lowers {
+            let path = lower.join(rel);
+            if let Ok(meta) = fs::symlink_metadata(&path) {
+                let whiteout = meta.is_file()
+                    && xattr::get(&path, "user.overlay.whiteout").ok()?.as_deref() == Some(b"y");
+                return (!whiteout).then_some(path);
+            }
+            let mut dir = lower.clone();
+            for part in rel.parent()?.components() {
+                dir.push(part);
+                match fs::symlink_metadata(&dir) {
+                    Ok(m) if m.is_dir() => {
+                        if xattr::get(&dir, "user.overlay.opaque").ok()?.as_deref() == Some(b"y") {
+                            return None;
+                        }
+                    }
+                    Ok(_) => return None,
+                    Err(_) => break,
+                }
+            }
+        }
+        None
+    }
+
+    /// OverlayFS copies a file up when it is opened for writing, even if
+    /// nothing changes (`useradd` and /etc/.pwd.lock). BuildKit's differ omits
+    /// such files, so a drop-in replacement must too.
+    fn unchanged_copy_up(lowers: &[PathBuf], rel: &Path, src: &Path, meta: &fs::Metadata) -> bool {
+        let Some(lower) = visible_lower(lowers, rel) else {
+            return false;
+        };
+        let Ok(old) = fs::symlink_metadata(&lower) else {
+            return false;
+        };
+        if !old.is_file()
+            || (old.len(), old.mode(), old.uid(), old.gid(), old.mtime(), old.mtime_nsec())
+                != (meta.len(), meta.mode(), meta.uid(), meta.gid(), meta.mtime(), meta.mtime_nsec())
+        {
+            return false;
+        }
+        same_contents(&lower, src).unwrap_or(false)
+    }
+
+    fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
+        use std::io::Read;
+        let (mut a, mut b) = (fs::File::open(a)?, fs::File::open(b)?);
+        let (mut x, mut y) = (vec![0; 64 * 1024], vec![0; 64 * 1024]);
+        loop {
+            let n = a.read(&mut x)?;
+            if n == 0 {
+                return Ok(b.read(&mut y[..1])? == 0);
+            }
+            b.read_exact(&mut y[..n])?;
+            if x[..n] != y[..n] {
+                return Ok(false);
+            }
+        }
     }
 
     fn account(root: &Path, p: &str, name: &str) -> Result<Option<Vec<String>>> {
@@ -546,7 +610,7 @@ mod linux {
         }))
     }
 
-    fn diff(store: &Store, upper: &Path, run: &Run) -> Result<Layer> {
+    fn diff(store: &Store, upper: &Path, lowers: &[PathBuf], run: &Run) -> Result<Layer> {
         store.make_layer(run.gzip, |tar| {
             for entry in WalkDir::new(upper)
                 .min_depth(1)
@@ -580,7 +644,9 @@ mod linux {
                     !entry.file_name().as_encoded_bytes().starts_with(b".wh."),
                     "reserved OCI whiteout name"
                 );
-                if meta.file_type().is_socket() {
+                if meta.file_type().is_socket()
+                    || (meta.is_file() && unchanged_copy_up(lowers, rel, src, &meta))
+                {
                     continue;
                 }
                 Item::from_disk(src, rel.to_owned(), None, None)?.append(tar)?;
@@ -667,7 +733,7 @@ mod linux {
             )
             .is_ok()
         {
-            Some(Mounted(ephemeral))
+            Some(Mounted(ephemeral, Vec::new()))
         } else {
             None
         };
@@ -749,13 +815,14 @@ mod linux {
         copy.context("forwarding RUN logs")?;
         drop(command);
         let detach = crate::timing::start("unmount rootfs");
+        let lowers = root.1.clone();
         drop(root);
         drop(detach);
         if !status.success() {
             bail!("container command exited with {status}")
         }
         let _elapsed = crate::timing::start("commit RUN layer");
-        let layer = diff(store, &dir.join("upper"), run)?;
+        let layer = diff(store, &dir.join("upper"), &lowers, run)?;
         scratch.close()?;
         Ok(layer)
     }
