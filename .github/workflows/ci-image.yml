@@ -1,0 +1,96 @@
+name: CI pod image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        id: metadata
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == release && "$RELEASE_TAG" != "v$version" ]]; then
+            echo "::error::Expected release tag v$version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Build static executable
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools cmake
+          target="$(uname -m)-unknown-linux-musl"
+          rustup target add "$target"
+          env "CC_${target//-/_}=musl-gcc" cargo build --locked --release --target "$target"
+          mkdir -p target/pod-image
+          cp "target/$target/release/flashbake" target/pod-image/
+      - name: Build and smoke-test the native image
+        env:
+          VERSION: ${{ steps.metadata.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          image="localhost/flashbake:ci-$ARCH"
+          docker build --provenance=false -f ci/Dockerfile.pod -t "$image" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$VERSION" target/pod-image
+          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
+          ci/smoke-pod.sh "$image" "$VERSION"
+          docker save -o "$ARCH.tar" "$image"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pod-${{ matrix.arch }}
+          path: ${{ matrix.arch }}.tar
+          retention-days: 1
+
+  assemble:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: pod-*
+          merge-multiple: true
+      - name: Assemble tested images without registry access
+        run: |
+          podman manifest create localhost/flashbake-ci
+          for arch in amd64 arm64; do
+            podman load -i "$arch.tar"
+            podman manifest add localhost/flashbake-ci "containers-storage:localhost/flashbake:ci-$arch"
+          done
+          podman manifest inspect localhost/flashbake-ci | jq -e \
+            '([.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64","linux/arm64"]'
+      - name: Publish versioned image to GHCR
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION-ci"
+          echo "$GH_TOKEN" | podman login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          podman manifest push --all --digestfile digest localhost/flashbake-ci "docker://$image"
+          echo "Published \`$image@$(cat digest)\`" >> "$GITHUB_STEP_SUMMARY"
