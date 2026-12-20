@@ -205,8 +205,25 @@ fn run() -> Result<()> {
                     result => result?,
                 };
             let _export = timing::start("publish");
-            cache.publish(&store, &mut images, &opts)?;
-            output::publish(&store, &images, &opts)?;
+            cache.annotate(&store, &mut images)?;
+            let images = images;
+            if cache.has_exports() {
+                // The cache and the image are independent publications. Push
+                // them side by side; a shared registry session per repository
+                // authenticates once and confirms each blob only once.
+                std::thread::scope(|scope| {
+                    let exported = std::thread::Builder::new()
+                        .name("cache-export".into())
+                        .spawn_scoped(scope, || cache.export(&store, &images, &opts))?;
+                    let published = output::publish(&store, &images, &opts);
+                    let exported = exported
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("cache export failed"))?;
+                    published.and(exported)
+                })?;
+            } else {
+                output::publish(&store, &images, &opts)?;
+            }
         }
         Action::Pull {
             image,

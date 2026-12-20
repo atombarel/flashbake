@@ -377,7 +377,7 @@ pub struct Build {
     )]
     pub quiet: bool,
 }
-const DEFAULT_GZIP_LEVEL: u8 = 2;
+pub(crate) const DEFAULT_GZIP_LEVEL: u8 = 2;
 
 impl Build {
     pub fn args(&self) -> Vars {

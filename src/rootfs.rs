@@ -143,6 +143,29 @@ pub(crate) fn indexed(store: &Store, d: &Descriptor) -> Result<bool> {
             .contains_key(&d.snapshot_id()?))
 }
 
+/// A recompressed copy of a layer has exactly the same entries. Offsets into
+/// the plain tar mean nothing in a gzip stream, so the copy records files
+/// without them and readers take the streaming path. Best effort: a missing
+/// index is rebuilt from the blob on demand.
+pub(crate) fn alias_index(store: &Store, from: &Descriptor, to: &Descriptor) -> Result<()> {
+    let target = index_path(store, to)?;
+    if target.try_exists()? {
+        return Ok(());
+    }
+    let Some(mut changes) = fs::read(index_path(store, from)?)
+        .ok()
+        .and_then(|bytes| Changes::decode(&bytes))
+    else {
+        return Ok(());
+    };
+    for (_, node, _) in &mut changes.entries {
+        if matches!(node, Node::FileAt(_)) {
+            *node = Node::File;
+        }
+    }
+    changes.save(&target)
+}
+
 #[cfg(target_os = "linux")]
 pub fn needs_index(store: &Store, image: &Image) -> Result<bool> {
     for d in &image.layers {
@@ -1438,6 +1461,43 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn test_store(root: &Path) -> Store {
         Store::locked_in(root, false).unwrap()
+    }
+
+    #[test]
+    fn recompressed_layers_inherit_an_index_without_offsets() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(tmp.path(), false).unwrap();
+        let blob = |c: char, media: &str| Descriptor {
+            digest: format!("sha256:{}", c.to_string().repeat(64)),
+            media_type: media.into(),
+            size: 1,
+            extra: Default::default(),
+        };
+        let plain = blob('a', crate::store::LAYER);
+        let packed = blob('b', &format!("{}+gzip", crate::store::LAYER));
+        let info = FileInfo {
+            uid: 0,
+            gid: 0,
+            mode: 0o644,
+            mtime: 0,
+        };
+        let changes = Changes {
+            entries: vec![
+                ("bin".into(), Node::Dir, info),
+                ("bin/app".into(), Node::FileAt(512), info),
+            ],
+            ..Default::default()
+        };
+        changes.save(&index_path(&store, &plain).unwrap()).unwrap();
+        alias_index(&store, &plain, &packed).unwrap();
+        let copy =
+            Changes::decode(&fs::read(index_path(&store, &packed).unwrap()).unwrap()).unwrap();
+        assert_eq!(copy.entries[0].1, Node::Dir);
+        assert_eq!(copy.entries[1].1, Node::File);
+        // Without a source index there is nothing to alias.
+        let other = blob('c', crate::store::LAYER);
+        alias_index(&store, &other, &blob('d', crate::store::LAYER)).unwrap();
+        assert!(!index_path(&store, &blob('d', "")).unwrap().exists());
     }
 
     #[test]

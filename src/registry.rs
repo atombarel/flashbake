@@ -12,10 +12,10 @@ use oci_client::{Reference, RegistryOperation, manifest::OciDescriptor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     sync::{
-        Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -529,12 +529,78 @@ pub fn base(
     Ok(image)
 }
 
+/// Concurrent blob transfers per push. Most blobs of a build are small, so a
+/// push is dominated by round-trip latency rather than bandwidth.
+const PUSH_STREAMS: usize = 8;
+
+/// One push session per registry repository for the whole process. The
+/// cache export and the image push often target the same repository: they
+/// share one authenticated client, and each blob is confirmed present (by a
+/// HEAD, a mount or an upload) at most once, even while both run at once.
+struct Session {
+    registry: Registry,
+    blobs: Confirmed,
+}
+
+impl Session {
+    fn open(image: &Reference) -> Result<Arc<Self>> {
+        type Slot = Arc<Mutex<Option<Arc<Session>>>>;
+        static SESSIONS: Mutex<BTreeMap<(String, String), Slot>> = Mutex::new(BTreeMap::new());
+        let key = (image.registry().to_owned(), image.repository().to_owned());
+        let slot = SESSIONS.lock().unwrap().entry(key).or_default().clone();
+        // Hold only this repository's slot while authenticating.
+        let mut slot = slot.lock().unwrap();
+        if let Some(session) = &*slot {
+            return Ok(session.clone());
+        }
+        let registry = Registry::open(image)?;
+        registry.retry(|| {
+            Ok(registry
+                .client
+                .auth(image, &registry.auth, RegistryOperation::Push)?)
+        })?;
+        let session = Arc::new(Self {
+            registry,
+            blobs: Confirmed::default(),
+        });
+        *slot = Some(session.clone());
+        Ok(session)
+    }
+}
+
+/// Digests known to be present in one repository.
+#[derive(Default)]
+struct Confirmed(Mutex<HashMap<String, Arc<Mutex<bool>>>>);
+
+impl Confirmed {
+    /// Run `confirm` unless the blob is already known to be present. A
+    /// concurrent caller for the same digest waits for the first one; a
+    /// failure leaves the blob unconfirmed for the next attempt. Returns
+    /// whether `confirm` ran and succeeded.
+    fn ensure(&self, digest: &str, confirm: impl FnOnce() -> Result<()>) -> Result<bool> {
+        let flag = self
+            .0
+            .lock()
+            .unwrap()
+            .entry(digest.to_owned())
+            .or_default()
+            .clone();
+        let mut present = flag.lock().unwrap_or_else(|e| e.into_inner());
+        if *present {
+            return Ok(false);
+        }
+        confirm()?;
+        *present = true;
+        Ok(true)
+    }
+}
+
 pub fn push(store: &Store, name: &str, bundle: &Bundle, by_digest: bool) -> Result<()> {
     ensure!(!crate::cli::offline(), "cannot push in offline mode");
     let image = reference(name)?;
-    let registry = Registry::open(&image)?;
+    let session = Session::open(&image)?;
+    let registry = &session.registry;
     let client = &registry.client;
-    registry.retry(|| Ok(client.auth(&image, &registry.auth, RegistryOperation::Push)?))?;
     let mut seen = HashSet::new();
     let mut blobs = Vec::new();
     for manifest in &bundle.manifests {
@@ -545,8 +611,11 @@ pub fn push(store: &Store, name: &str, bundle: &Bundle, by_digest: bool) -> Resu
         }
     }
     blobs.sort_by_key(|d| std::cmp::Reverse(d.size));
-    crate::parallel::try_for_each(blobs.into_iter(), 4, |d| {
-        if !registry.retry(|| Ok(client.blob_exists(&image, &d.digest)?))? {
+    crate::parallel::try_for_each(blobs.into_iter(), PUSH_STREAMS, |d| {
+        session.blobs.ensure(&d.digest, || {
+            if registry.retry(|| Ok(client.blob_exists(&image, &d.digest)?))? {
+                return Ok(());
+            }
             let origin = store
                 .root
                 .join("sources")
@@ -571,7 +640,8 @@ pub fn push(store: &Store, name: &str, bundle: &Bundle, by_digest: bool) -> Resu
                     Ok(())
                 })?;
             }
-        }
+            Ok(())
+        })?;
         record_source(store, &image, d)?;
         if !store.has(d)? {
             store.remote(d, &image);
@@ -598,4 +668,46 @@ pub fn push(store: &Store, name: &str, bundle: &Bundle, by_digest: bool) -> Resu
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn concurrent_pushes_confirm_each_blob_once() {
+        let confirmed = Confirmed::default();
+        let calls = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for digest in ["sha256:a", "sha256:b"] {
+                        confirmed
+                            .ensure(digest, || {
+                                calls.fetch_add(1, Ordering::SeqCst);
+                                // Overlap with the other pushers.
+                                std::thread::sleep(std::time::Duration::from_millis(20));
+                                Ok(())
+                            })
+                            .unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+        assert!(!confirmed.ensure("sha256:a", || unreachable!()).unwrap());
+    }
+
+    #[test]
+    fn a_failed_confirmation_is_retried() {
+        let confirmed = Confirmed::default();
+        assert!(
+            confirmed
+                .ensure("sha256:a", || anyhow::bail!("upload failed"))
+                .is_err()
+        );
+        assert!(confirmed.ensure("sha256:a", || Ok(())).unwrap());
+        assert!(!confirmed.ensure("sha256:a", || Ok(())).unwrap());
+    }
 }

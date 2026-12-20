@@ -144,6 +144,10 @@ struct Endpoint {
     dest: Destination,
     max: bool,
     ignore: bool,
+    /// Gzip level for uncompressed layers in the exported cache. Stages that
+    /// no output publishes are built as plain tar, which is fastest locally
+    /// but several times larger to upload and to download in the next job.
+    gzip: Option<u8>,
 }
 
 impl Endpoint {
@@ -173,6 +177,27 @@ impl Endpoint {
             .transpose()?
             .unwrap_or(false);
         let kind = opts.remove("type").unwrap_or_else(|| "registry".into());
+        // Remote transports compress by default. A local directory keeps the
+        // plain tar unless asked, since there the bytes cost only disk.
+        let level = opts.remove("compression-level");
+        let gzip = match opts.remove("compression").as_deref() {
+            None if kind == "local" && level.is_none() => None,
+            None | Some("gzip") => {
+                let level: u8 = level
+                    .as_deref()
+                    .map(str::parse)
+                    .transpose()
+                    .context("invalid cache compression-level")?
+                    .unwrap_or(cli::DEFAULT_GZIP_LEVEL);
+                ensure!(level <= 9, "gzip compression level must be in 0..=9");
+                Some(level)
+            }
+            Some("uncompressed") => {
+                ensure!(level.is_none(), "compression-level requires compression");
+                None
+            }
+            Some(other) => bail!("unsupported cache compression {other}"),
+        };
         let dest = match kind.as_str() {
             "inline" if export => {
                 ensure!(!max, "inline cache supports only mode=min");
@@ -194,7 +219,12 @@ impl Endpoint {
         if let Some(k) = opts.keys().next() {
             bail!("unsupported {kind} cache option {k}");
         }
-        Ok(Self { dest, max, ignore })
+        Ok(Self {
+            dest,
+            max,
+            ignore,
+            gzip,
+        })
     }
 
     fn import(&self, store: &Store) -> Result<Map> {
@@ -263,14 +293,21 @@ impl Endpoint {
             .iter()
             .flat_map(|i| i.layers.iter().map(|d| &d.digest))
             .collect();
+        let selected: Vec<_> = steps
+            .iter()
+            .filter(|(_, layer)| self.max || output.contains(&layer.blob.digest))
+            .collect();
+        let compressed = match self.gzip {
+            Some(level) => compress(store, selected.iter().map(|(_, l)| *l), level)?,
+            None => BTreeMap::new(),
+        };
         let mut layers = Vec::new();
         let mut offsets = BTreeMap::new();
         let mut records = Records::new();
-        for (id, layer) in steps {
-            if !self.max && !output.contains(&layer.blob.digest) {
-                continue;
-            }
-            let n = *offsets.entry(&layer.blob.digest).or_insert_with(|| {
+        for (id, layer) in selected {
+            // The record binds the step to the descriptor actually published.
+            let layer = compressed.get(&layer.blob.digest).unwrap_or(layer);
+            let n = *offsets.entry(layer.blob.digest.clone()).or_insert_with(|| {
                 layers.push(layer.blob.clone());
                 layers.len() - 1
             });
@@ -315,6 +352,61 @@ impl Endpoint {
             }
         }
     }
+}
+
+/// Gzip every plain tar cache layer once, keyed by its original digest. The
+/// uncompressed stream, and therefore the diff ID, is unchanged and verified.
+fn compress<'a>(
+    store: &Store,
+    layers: impl Iterator<Item = &'a Layer>,
+    level: u8,
+) -> Result<BTreeMap<String, Layer>> {
+    let mut pending = BTreeMap::new();
+    for layer in layers {
+        let d = &layer.blob;
+        // A remote-only layer (a lazy registry import) is already published
+        // in its own encoding. Downloading it to recompress would cost more.
+        if matches!(d.media_type.as_str(), store::LAYER | store::DOCKER_LAYER) && store.has(d)? {
+            pending.entry(d.digest.clone()).or_insert(layer);
+        }
+    }
+    let done = Mutex::new(BTreeMap::new());
+    crate::parallel::try_for_each(pending.into_values(), 4, |layer| {
+        let out = compress_layer(store, layer, level)?;
+        done.lock().unwrap().insert(layer.blob.digest.clone(), out);
+        Ok(())
+    })?;
+    Ok(done.into_inner().unwrap())
+}
+
+fn compress_layer(store: &Store, layer: &Layer, level: u8) -> Result<Layer> {
+    let d = &layer.blob;
+    let memo = store
+        .root
+        .join("compressed")
+        .join(format!("{}-gzip{level}", hex_digest(&d.digest)?));
+    if let Ok(bytes) = std::fs::read(&memo)
+        && let Ok(known) = serde_json::from_slice::<Layer>(&bytes)
+        && known.diff_id == layer.diff_id
+        && store.has(&known.blob)?
+    {
+        return Ok(known);
+    }
+    // The stable parallel encoder fixes the output bytes for a given level,
+    // so a repeated export reproduces the same digest on every machine.
+    let out = store.encode_layer(Some(level), d.size, |sink| {
+        io::copy(&mut store.reader(d)?, sink)?;
+        Ok(())
+    })?;
+    ensure!(
+        out.diff_id == layer.diff_id,
+        "cache layer {} does not match its diff ID",
+        d.digest
+    );
+    crate::rootfs::alias_index(store, d, &out.blob)?;
+    std::fs::create_dir_all(store::parent(&memo))?;
+    store::atomic(&memo, &serde_json::to_vec(&out)?)?;
+    Ok(out)
 }
 
 fn from_registry(store: &Store, reference: &oci_client::Reference) -> Result<Map> {
@@ -460,16 +552,46 @@ impl Plan {
         }
         Ok(Self { exports, inline })
     }
-    pub fn publish(&self, store: &Store, images: &mut [Image], opts: &Build) -> Result<()> {
+    /// Strip inherited cache metadata and attach inline records. This must
+    /// precede output encoding; remote exports can then overlap with it.
+    pub fn annotate(&self, store: &Store, images: &mut [Image]) -> Result<()> {
         // Never propagate an inherited cache configuration to modified images.
         for image in &mut *images {
             if let Some(map) = image.config.as_object_mut() {
                 map.remove(INLINE);
             }
         }
-        if self.exports.is_empty() && !self.inline {
+        if !self.inline {
             return Ok(());
         }
+        let steps = store.steps.used.lock().unwrap().clone();
+        for image in images {
+            let mut records = Records::new();
+            for (id, layer) in &steps {
+                if let Some(index) = image
+                    .layers
+                    .iter()
+                    .position(|d| d.digest == layer.blob.digest)
+                {
+                    records.insert(id.clone(), Record::new(index, id, layer)?);
+                }
+            }
+            image.config[INLINE] = json!(records);
+        }
+        Ok(())
+    }
+
+    pub fn has_exports(&self) -> bool {
+        !self.exports.is_empty()
+    }
+
+    /// Export to every cache destination. A failure on an endpoint marked
+    /// ignore-error is logged and never fails the build.
+    pub fn export(&self, store: &Store, images: &[Image], opts: &Build) -> Result<()> {
+        if self.exports.is_empty() {
+            return Ok(());
+        }
+        let _elapsed = crate::timing::start("cache export");
         let steps = store.steps.used.lock().unwrap().clone();
         for endpoint in &self.exports {
             if let Err(e) = endpoint.export(store, images, &steps) {
@@ -477,21 +599,6 @@ impl Plan {
                     return Err(e.context("exporting build cache"));
                 }
                 opts.log(format_args!("[flashbake] cache export skipped ({e})"));
-            }
-        }
-        if self.inline {
-            for image in images {
-                let mut records = Records::new();
-                for (id, layer) in &steps {
-                    if let Some(index) = image
-                        .layers
-                        .iter()
-                        .position(|d| d.digest == layer.blob.digest)
-                    {
-                        records.insert(id.clone(), Record::new(index, id, layer)?);
-                    }
-                }
-                image.config[INLINE] = json!(records);
             }
         }
         Ok(())
@@ -724,5 +831,154 @@ mod tests {
             .collect();
         assert_eq!(keys, expected);
         assert_eq!(exported[&c.snapshot_id().unwrap()], b"imported");
+    }
+
+    fn plain_layer(store: &Store, payload: &[u8]) -> Layer {
+        store
+            .make_layer(None, payload.len() as u64, |tar| {
+                let mut h = tar::Header::new_ustar();
+                h.set_size(payload.len() as u64);
+                h.set_mode(0o644);
+                h.set_mtime(0);
+                h.set_entry_type(tar::EntryType::Regular);
+                tar.append_data(&mut h, "out/app", payload)?;
+                Ok(())
+            })
+            .unwrap()
+    }
+
+    fn manifest(dir: &Path) -> Value {
+        let index: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("index.json")).unwrap()).unwrap();
+        let d: Descriptor = serde_json::from_value(index["manifests"][0].clone()).unwrap();
+        serde_json::from_slice(&std::fs::read(dir.join(d.path().unwrap())).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn compression_defaults_follow_the_transport() {
+        let gzip = |spec: &str| Endpoint::parse(spec, true).unwrap().gzip;
+        assert_eq!(gzip("example.com/cache:v1"), Some(cli::DEFAULT_GZIP_LEVEL));
+        assert_eq!(
+            gzip("type=registry,ref=example.com/cache:v1,mode=max"),
+            Some(cli::DEFAULT_GZIP_LEVEL)
+        );
+        assert_eq!(
+            gzip("type=registry,ref=example.com/c,compression-level=7"),
+            Some(7)
+        );
+        assert_eq!(
+            gzip("type=registry,ref=example.com/c,compression=uncompressed"),
+            None
+        );
+        assert_eq!(gzip("type=local,dest=/tmp/x"), None);
+        assert_eq!(gzip("type=local,dest=/tmp/x,compression=gzip"), Some(2));
+        assert_eq!(gzip("type=local,dest=/tmp/x,compression-level=1"), Some(1));
+        for bad in [
+            "type=registry,ref=example.com/c,compression=zstd",
+            "type=registry,ref=example.com/c,compression-level=10",
+            "type=registry,ref=example.com/c,compression=uncompressed,compression-level=1",
+        ] {
+            assert!(Endpoint::parse(bad, true).is_err(), "{bad}");
+        }
+    }
+
+    /// An unexported build stage is a plain tar. The max-mode cache must ship
+    /// it compressed, bound to the compressed descriptor, and stay importable
+    /// (including single-file reads for COPY --from) by a fresh store.
+    #[test]
+    fn max_mode_export_compresses_plain_stage_layers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = Store::locked_in(&tmp.path().join("a"), false).unwrap();
+        let payload = b"go build cache entry\n".repeat(64 * 1024);
+        let raw = plain_layer(&source, &payload);
+        assert_eq!(raw.blob.media_type, store::LAYER);
+        assert_eq!(raw.blob.digest, raw.diff_id);
+        let id = "1".repeat(64);
+        let steps = Map::from([(id.clone(), raw.clone())]);
+        let dir = tmp.path().join("layout");
+        let spec = format!(
+            "type=local,dest={},mode=max,compression=gzip",
+            dir.display()
+        );
+        let endpoint = Endpoint::parse(&spec, true).unwrap();
+        endpoint.export(&source, &[], &steps).unwrap();
+
+        let body = manifest(&dir);
+        let layers: Vec<Descriptor> = serde_json::from_value(body["layers"].clone()).unwrap();
+        assert_eq!(layers.len(), 1);
+        let packed = &layers[0];
+        assert_eq!(packed.media_type, format!("{}+gzip", store::LAYER));
+        assert!(packed.size * 20 < raw.blob.size, "{packed:?} vs {raw:?}");
+        let config: Descriptor = serde_json::from_value(body["config"].clone()).unwrap();
+        let records: Records = serde_json::from_slice(&source.read(&config).unwrap()).unwrap();
+        let record = &records[&id];
+        assert_eq!(record.diff_id, raw.diff_id);
+        assert_eq!(
+            record.binding.as_deref(),
+            Some(Record::binding(&id, packed, &raw.diff_id).unwrap().as_str())
+        );
+        // The local step keeps its fast plain-tar layer.
+        assert!(source.has(&raw.blob).unwrap());
+
+        // A second export reuses the remembered compressed blob.
+        endpoint.export(&source, &[], &steps).unwrap();
+        assert_eq!(manifest(&dir), body);
+
+        let target = Store::locked_in(&tmp.path().join("b"), false).unwrap();
+        let import = format!("type=local,src={}", dir.display());
+        let items = Endpoint::parse(&import, false)
+            .unwrap()
+            .import(&target)
+            .unwrap();
+        let layer = &items[&id];
+        assert_eq!(&layer.blob, packed);
+        assert_eq!(layer.diff_id, raw.diff_id);
+        let copied = crate::rootfs::with_stage_file(
+            &target,
+            &layer.blob,
+            Path::new("out/app"),
+            |_, _, contents| {
+                let mut out = Vec::new();
+                contents.read_to_end(&mut out)?;
+                Ok(out)
+            },
+        )
+        .unwrap();
+        assert_eq!(copied.as_deref(), Some(payload.as_slice()));
+    }
+
+    #[test]
+    fn min_mode_and_uncompressed_exports_keep_layers_verbatim() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(&tmp.path().join("a"), false).unwrap();
+        let raw = plain_layer(&store, &b"x".repeat(4096));
+        let steps = Map::from([("2".repeat(64), raw.clone())]);
+        let dir = tmp.path().join("plain");
+        let spec = format!("type=local,dest={},mode=max", dir.display());
+        Endpoint::parse(&spec, true)
+            .unwrap()
+            .export(&store, &[], &steps)
+            .unwrap();
+        assert_eq!(
+            manifest(&dir)["layers"][0]["digest"],
+            json!(raw.blob.digest)
+        );
+        // Min mode exports only output layers, so nothing here.
+        let dir = tmp.path().join("min");
+        let spec = format!("type=local,dest={},compression=gzip", dir.display());
+        Endpoint::parse(&spec, true)
+            .unwrap()
+            .export(&store, &[], &steps)
+            .unwrap();
+        assert_eq!(manifest(&dir)["layers"], json!([]));
+    }
+
+    #[test]
+    fn a_corrupt_plain_layer_is_not_exported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(tmp.path(), false).unwrap();
+        let mut raw = plain_layer(&store, b"payload");
+        raw.diff_id = format!("sha256:{}", "f".repeat(64));
+        assert!(compress_layer(&store, &raw, 2).is_err());
     }
 }
