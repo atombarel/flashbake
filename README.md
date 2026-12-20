@@ -32,12 +32,19 @@ Measured on 20 December 2026 at commit `83686fa`, on one node with 12 cores and 
 
 ## Quick start
 
-You need a current Rust toolchain, a C compiler and CMake.
+Install the Linux or macOS binary (Intel or ARM64) in `~/.local/bin`. The installer verifies the SHA-256 checksum and version before replacing an existing binary.
 
 ```sh
-cargo build --release --locked
-export PATH="$PWD/target/release:$PATH"
+curl -fsSL https://github.com/atombarel/flashbake/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+flashbake --version
+```
 
+To pin a version, replace `latest/download` with `download/v0.1.0`. You can also download the [binaries and checksums](https://github.com/atombarel/flashbake/releases/latest) separately. On macOS, Dockerfiles with `RUN` require a Linux worker.
+
+```sh
+git clone https://github.com/atombarel/flashbake.git
+cd flashbake
 flashbake build -t demo:hello -o type=oci,dest=hello.tar examples/hello
 flashbake inspect demo:hello
 
@@ -49,7 +56,7 @@ The [example](examples/hello/Dockerfile) has no `RUN`, so it works on Linux and 
 
 ## Kubernetes CI without a privileged pod
 
-This replaces a Docker-in-Docker service or a Kaniko job. Build the CI image once from [ci/Dockerfile.pod](ci/Dockerfile.pod) (see [Build from source](#build-from-source)) and push it to your registry. The GitLab job then needs no service, no socket and no special runner setting.
+This replaces a Docker-in-Docker service or a Kaniko job. Set `FLASHBAKE_CI_IMAGE` to `ghcr.io/atombarel/flashbake:0.1.0-ci`. The GitLab job then needs no service, no socket and no special runner setting.
 
 ```yaml
 build-image:

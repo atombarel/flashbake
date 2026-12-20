@@ -32,12 +32,19 @@ Mesuré le 20 décembre 2026 au commit `83686fa`, sur un nœud de 12 cœurs et 3
 
 ## Démarrage rapide
 
-Il faut une toolchain Rust récente, un compilateur C et CMake.
+Installez le binaire pour Linux ou macOS (Intel et ARM64) dans `~/.local/bin`. Le script vérifie le SHA-256 et la version avant de remplacer le binaire existant.
 
 ```sh
-cargo build --release --locked
-export PATH="$PWD/target/release:$PATH"
+curl -fsSL https://github.com/atombarel/flashbake/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+flashbake --version
+```
 
+Pour figer une version, remplacez `latest/download` par `download/v0.1.0`. Les [binaires et sommes de contrôle](https://github.com/atombarel/flashbake/releases/latest) sont aussi disponibles séparément. Sur macOS, les Dockerfiles avec `RUN` nécessitent un worker Linux.
+
+```sh
+git clone https://github.com/atombarel/flashbake.git
+cd flashbake
 flashbake build -t demo:hello -o type=oci,dest=hello.tar examples/hello
 flashbake inspect demo:hello
 
@@ -49,7 +56,7 @@ L’[exemple](examples/hello/Dockerfile) n’a pas de `RUN` : il fonctionne sous
 
 ## CI Kubernetes sans pod privilégié
 
-Ce montage remplace un service Docker-in-Docker ou un job Kaniko. Construisez une fois l’image CI à partir de [ci/Dockerfile.pod](ci/Dockerfile.pod) (voir [Compiler depuis les sources](#compiler-depuis-les-sources)) et publiez-la dans votre registre. Le job GitLab n’a alors besoin d’aucun service, d’aucun socket et d’aucun réglage particulier du runner.
+Ce montage remplace un service Docker-in-Docker ou un job Kaniko. Définissez `FLASHBAKE_CI_IMAGE` sur `ghcr.io/atombarel/flashbake:0.1.0-ci`. Le job GitLab n’a alors besoin d’aucun service, d’aucun socket et d’aucun réglage particulier du runner.
 
 ```yaml
 build-image:
