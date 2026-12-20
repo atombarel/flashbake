@@ -5,9 +5,9 @@
   "versions": {
     "flashbake": {
       "version": "0.1.0",
-      "commit": "d73cc734124f04fb77e87e7fa69c813018e73760",
-      "sha256": "f85c9cc87774d01e890fa85f907bdb9eb6dde8c39eddd19f3ec74ed529a911cf",
-      "provenance": "Measured before commit. Rebuilt the crate from a git archive of this commit with cached dependencies and rustc 1.100.1, x86_64-unknown-linux-musl, release, LTO disabled. Binary SHA-256 matched the executable in the pod."
+      "commit": "83686fa95aa73e59a127b1b9989b10bd7e19ef8b",
+      "sha256": "b30ec08e32fcbc252138fe2214e06a4836901b9165c2721fe055cebdadd499aa",
+      "provenance": "Built from this commit with rustc 1.100.1, x86_64-unknown-linux-musl, release, LTO disabled. Reference Flashbake (fb, fbc) rows were measured on the same node on 2026-12-20; competitor rows, cpu4, and calibration remain from the initial d73cc734124f04fb77e87e7fa69c813018e73760 campaign."
     },
     "dind": "Docker Engine and CLI 29.10.2, buildx v0.39.1, docker driver",
     "buildkit": "buildkitd and buildctl v0.35.2 (44bd8481ac316b532d5514834d7796cfcd1f4ec6)",
@@ -434,44 +434,44 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 9.351134,
-            "min": 9.317522,
-            "max": 9.556129
+            "median": 5.997181,
+            "min": 5.950318,
+            "max": 6.003099
           },
           "bytes_written": {
-            "median": 75411456,
-            "min": 75411456,
-            "max": 75411456
+            "median": 45428736,
+            "min": 45428736,
+            "max": 45428736
           },
           "bytes_received": {
-            "median": 203984058,
-            "min": 203982514,
-            "max": 204156426
+            "median": 203930956,
+            "min": 203926534,
+            "max": 203933200
           },
           "bytes_sent": {
-            "median": 120895459,
-            "min": 120895079,
-            "max": 120896113
+            "median": 134017,
+            "min": 133819,
+            "max": 134061
           },
           "peak_memory_bytes": {
-            "median": 1159155712,
-            "min": 1159143424,
-            "max": 1159184384
+            "median": 1047945216,
+            "min": 1047719936,
+            "max": 1048141824
           },
           "image_size_bytes": {
-            "median": 444966692,
-            "min": 444966692,
-            "max": 444966692
+            "median": 324336580,
+            "min": 324336580,
+            "max": 324336580
           },
           "cpu_usec": {
-            "median": 15332805,
-            "min": 15046902,
-            "max": 15392374
+            "median": 10851258,
+            "min": 10821783,
+            "max": 10917678
           },
           "pod_start_seconds": {
-            "median": 2.029775165952742,
-            "min": 1.040674083866179,
-            "max": 2.051243541762233
+            "median": 1.7545762918889523,
+            "min": 1.5660141250118613,
+            "max": 1.9521211655810475
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -482,44 +482,44 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 9.783773,
-            "min": 9.695313,
-            "max": 9.828524
+            "median": 7.878677,
+            "min": 7.714766,
+            "max": 10.198664
           },
           "bytes_written": {
-            "median": 75411456,
-            "min": 29843456,
-            "max": 129941504
+            "median": 45428736,
+            "min": 45428736,
+            "max": 84373504
           },
           "bytes_received": {
-            "median": 204381583,
-            "min": 204023327,
-            "max": 204629407
+            "median": 203984729,
+            "min": 203984011,
+            "max": 204029367
           },
           "bytes_sent": {
-            "median": 241648197,
-            "min": 241645060,
-            "max": 241663327
+            "median": 120895731,
+            "min": 120871903,
+            "max": 121002175
           },
           "peak_memory_bytes": {
-            "median": 1159507968,
-            "min": 1159360512,
-            "max": 1159827456
+            "median": 1047912448,
+            "min": 1047748608,
+            "max": 1048215552
           },
           "image_size_bytes": {
-            "median": 444966692,
-            "min": 444966692,
-            "max": 444966692
+            "median": 324336580,
+            "min": 324336580,
+            "max": 324336580
           },
           "cpu_usec": {
-            "median": 15359403,
-            "min": 15209598,
-            "max": 15922148
+            "median": 11155727,
+            "min": 10915533,
+            "max": 11188735
           },
           "pod_start_seconds": {
-            "median": 1.6706990841776133,
-            "min": 1.5030063749291003,
-            "max": 2.005295292008668
+            "median": 1.8218332501128316,
+            "min": 1.5544921662658453,
+            "max": 1.8344607083126903
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -530,44 +530,44 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 9.818886,
-            "min": 9.63034,
-            "max": 9.854034
+            "median": 7.777952,
+            "min": 7.536841,
+            "max": 7.990072
           },
           "bytes_written": {
-            "median": 75411456,
-            "min": 29843456,
-            "max": 75411456
+            "median": 54571008,
+            "min": 45428736,
+            "max": 54575104
           },
           "bytes_received": {
-            "median": 204018354,
-            "min": 204017384,
-            "max": 205100910
+            "median": 203982815,
+            "min": 203982309,
+            "max": 203987789
           },
           "bytes_sent": {
-            "median": 241640267,
-            "min": 241638117,
-            "max": 241644318
+            "median": 120786852,
+            "min": 120786412,
+            "max": 120790616
           },
           "peak_memory_bytes": {
-            "median": 1158950912,
-            "min": 1158803456,
-            "max": 1159028736
+            "median": 1047764992,
+            "min": 1047695360,
+            "max": 1048219648
           },
           "image_size_bytes": {
-            "median": 444966692,
-            "min": 444966692,
-            "max": 444966692
+            "median": 324336580,
+            "min": 324336580,
+            "max": 324336580
           },
           "cpu_usec": {
-            "median": 15545637,
-            "min": 15382163,
-            "max": 15694970
+            "median": 11098655,
+            "min": 11043317,
+            "max": 11127525
           },
           "pod_start_seconds": {
-            "median": 1.9399230000562966,
-            "min": 1.606722665950656,
-            "max": 1.950878624804318
+            "median": 1.9252182501368225,
+            "min": 1.8113957080058753,
+            "max": 2.009860707912594
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -578,44 +578,44 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 7.458467,
-            "min": 7.452139,
-            "max": 7.514933
+            "median": 5.951039,
+            "min": 5.947427,
+            "max": 6.103346
           },
           "bytes_written": {
-            "median": 75411456,
-            "min": 75411456,
-            "max": 75411456
+            "median": 54571008,
+            "min": 45432832,
+            "max": 54571008
           },
           "bytes_received": {
-            "median": 203946673,
-            "min": 203928159,
-            "max": 203987121
+            "median": 203927226,
+            "min": 203925136,
+            "max": 203935696
           },
           "bytes_sent": {
-            "median": 46015,
-            "min": 45665,
-            "max": 47371
+            "median": 47767,
+            "min": 45939,
+            "max": 47943
           },
           "peak_memory_bytes": {
-            "median": 1159692288,
-            "min": 1159512064,
-            "max": 1159708672
+            "median": 1047769088,
+            "min": 1047748608,
+            "max": 1047871488
           },
           "image_size_bytes": {
-            "median": 444966692,
-            "min": 444966692,
-            "max": 444966692
+            "median": 324336580,
+            "min": 324336580,
+            "max": 324336580
           },
           "cpu_usec": {
-            "median": 14965722,
-            "min": 14849975,
-            "max": 15051126
+            "median": 10813614,
+            "min": 10754860,
+            "max": 10815345
           },
           "pod_start_seconds": {
-            "median": 2.0226727090775967,
-            "min": 1.7317450842820108,
-            "max": 2.0780869172886014
+            "median": 1.877226292155683,
+            "min": 1.8472137502394617,
+            "max": 2.0308564170263708
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -628,44 +628,44 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 6.997731,
-            "min": 6.918612,
-            "max": 7.15959
+            "median": 3.855582,
+            "min": 3.659814,
+            "max": 3.896805
           },
           "bytes_written": {
-            "median": 55513088,
-            "min": 55513088,
-            "max": 55513088
+            "median": 28672,
+            "min": 28672,
+            "max": 28672
           },
           "bytes_received": {
-            "median": 1039594,
-            "min": 974734,
-            "max": 1061914
+            "median": 2722014,
+            "min": 2701028,
+            "max": 2858132
           },
           "bytes_sent": {
-            "median": 121825112,
-            "min": 121810020,
-            "max": 121842494
+            "median": 2842677,
+            "min": 2779311,
+            "max": 2907675
           },
           "peak_memory_bytes": {
-            "median": 828968960,
-            "min": 828637184,
-            "max": 828985344
+            "median": 702496768,
+            "min": 702476288,
+            "max": 702586880
           },
           "image_size_bytes": {
-            "median": 444966692,
-            "min": 444966692,
-            "max": 444966692
+            "median": 324336580,
+            "min": 324336580,
+            "max": 324336580
           },
           "cpu_usec": {
-            "median": 9032818,
-            "min": 8880368,
-            "max": 9182874
+            "median": 4033038,
+            "min": 3944536,
+            "max": 4070182
           },
           "pod_start_seconds": {
-            "median": 1.0796359172090888,
-            "min": 1.054013832937926,
-            "max": 1.169364208355546
+            "median": 1.6904239170253277,
+            "min": 1.671024083159864,
+            "max": 1.7037937082350254
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -676,44 +676,44 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 9.962151,
-            "min": 9.929512,
-            "max": 9.973348
+            "median": 7.807154,
+            "min": 7.742414,
+            "max": 7.852244
           },
           "bytes_written": {
-            "median": 29851648,
-            "min": 29851648,
-            "max": 29851648
+            "median": 54579200,
+            "min": 54579200,
+            "max": 54583296
           },
           "bytes_received": {
-            "median": 204086182,
-            "min": 204069206,
-            "max": 204150998
+            "median": 204022563,
+            "min": 203992161,
+            "max": 204026857
           },
           "bytes_sent": {
-            "median": 242615413,
-            "min": 242588119,
-            "max": 242631767
+            "median": 123572861,
+            "min": 123572685,
+            "max": 123746073
           },
           "peak_memory_bytes": {
-            "median": 1159262208,
-            "min": 1159217152,
-            "max": 1159307264
+            "median": 1048064000,
+            "min": 1048059904,
+            "max": 1048264704
           },
           "image_size_bytes": {
-            "median": 444966692,
-            "min": 444966692,
-            "max": 444966692
+            "median": 324336580,
+            "min": 324336580,
+            "max": 324336580
           },
           "cpu_usec": {
-            "median": 15389307,
-            "min": 15276269,
-            "max": 15518492
+            "median": 11302002,
+            "min": 11094086,
+            "max": 11425635
           },
           "pod_start_seconds": {
-            "median": 1.7223387500271201,
-            "min": 1.0119357500225306,
-            "max": 2.0208961251191795
+            "median": 1.6987546673044562,
+            "min": 1.569316249806434,
+            "max": 2.097934584133327
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -724,44 +724,44 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 8.277112,
-            "min": 8.273317,
-            "max": 8.364983
+            "median": 6.96903,
+            "min": 6.90586,
+            "max": 6.995861
           },
           "bytes_written": {
-            "median": 55508992,
-            "min": 55508992,
-            "max": 55508992
+            "median": 57249792,
+            "min": 57249792,
+            "max": 57249792
           },
           "bytes_received": {
-            "median": 1120778,
-            "min": 1105182,
-            "max": 1122708
+            "median": 2752613,
+            "min": 2752137,
+            "max": 2760343
           },
           "bytes_sent": {
-            "median": 242587064,
-            "min": 242575444,
-            "max": 242595338
+            "median": 123436553,
+            "min": 123431627,
+            "max": 123482079
           },
           "peak_memory_bytes": {
-            "median": 955740160,
-            "min": 955580416,
-            "max": 955838464
+            "median": 847515648,
+            "min": 847261696,
+            "max": 848039936
           },
           "image_size_bytes": {
-            "median": 444966692,
-            "min": 444966692,
-            "max": 444966692
+            "median": 324336580,
+            "min": 324336580,
+            "max": 324336580
           },
           "cpu_usec": {
-            "median": 13787580,
-            "min": 13581197,
-            "max": 13921968
+            "median": 9318927,
+            "min": 9306508,
+            "max": 9497413
           },
           "pod_start_seconds": {
-            "median": 1.178807582706213,
-            "min": 1.0334755000658333,
-            "max": 1.1935352496802807
+            "median": 1.9605875830166042,
+            "min": 1.8561459169723094,
+            "max": 2.0635565840639174
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -772,9 +772,9 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 3.943364,
-            "min": 3.942737,
-            "max": 3.95669
+            "median": 3.732167,
+            "min": 3.663802,
+            "max": 3.748371
           },
           "bytes_written": {
             "median": 32768,
@@ -782,34 +782,34 @@
             "max": 32768
           },
           "bytes_received": {
-            "median": 935180,
-            "min": 935180,
-            "max": 935180
+            "median": 2692416,
+            "min": 2692326,
+            "max": 2693164
           },
           "bytes_sent": {
-            "median": 13108,
-            "min": 12998,
-            "max": 13260
+            "median": 12377,
+            "min": 12245,
+            "max": 13719
           },
           "peak_memory_bytes": {
-            "median": 703348736,
-            "min": 703143936,
-            "max": 703426560
+            "median": 702562304,
+            "min": 702357504,
+            "max": 702603264
           },
           "image_size_bytes": {
-            "median": 444966692,
-            "min": 444966692,
-            "max": 444966692
+            "median": 324336580,
+            "min": 324336580,
+            "max": 324336580
           },
           "cpu_usec": {
-            "median": 4278136,
-            "min": 4232280,
-            "max": 4306001
+            "median": 4042109,
+            "min": 3967862,
+            "max": 4056237
           },
           "pod_start_seconds": {
-            "median": 1.1227431669831276,
-            "min": 1.0983813749626279,
-            "max": 1.159891082905233
+            "median": 1.9558365419507027,
+            "min": 1.8628577920608222,
+            "max": 1.998732625041157
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -1794,44 +1794,44 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 2.30072,
-            "min": 2.298843,
-            "max": 2.359525
+            "median": 2.88431,
+            "min": 2.864151,
+            "max": 2.890031
           },
           "bytes_written": {
-            "median": 20480,
-            "min": 20480,
-            "max": 20480
+            "median": 80015360,
+            "min": 80015360,
+            "max": 80015360
           },
           "bytes_received": {
-            "median": 82449375,
-            "min": 82440211,
-            "max": 82452365
+            "median": 83308648,
+            "min": 83304142,
+            "max": 83310769
           },
           "bytes_sent": {
-            "median": 4051861,
-            "min": 4050184,
-            "max": 4051980
+            "median": 4960878,
+            "min": 4959590,
+            "max": 4961844
           },
           "peak_memory_bytes": {
-            "median": 716017664,
-            "min": 715296768,
-            "max": 717025280
+            "median": 433004544,
+            "min": 429379584,
+            "max": 434884608
           },
           "image_size_bytes": {
-            "median": 83897443,
-            "min": 83897410,
-            "max": 83897551
+            "median": 84749506,
+            "min": 84749262,
+            "max": 84749550
           },
           "cpu_usec": {
-            "median": 3726274,
-            "min": 3684767,
-            "max": 3760969
+            "median": 5468442,
+            "min": 5424647,
+            "max": 5492358
           },
           "pod_start_seconds": {
-            "median": 1.6144615411758423,
-            "min": 1.5953229158185422,
-            "max": 1.6677038753405213
+            "median": 1.5776187921874225,
+            "min": 1.3310249168425798,
+            "max": 1.7727939998731017
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -1842,44 +1842,44 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 2.292279,
-            "min": 2.266761,
-            "max": 2.292742
+            "median": 2.87704,
+            "min": 2.851812,
+            "max": 2.940012
           },
           "bytes_written": {
-            "median": 20480,
-            "min": 20480,
-            "max": 20480
+            "median": 80015360,
+            "min": 80015360,
+            "max": 80015360
           },
           "bytes_received": {
-            "median": 82450366,
-            "min": 82449215,
-            "max": 83252895
+            "median": 83316067,
+            "min": 83311283,
+            "max": 83318528
           },
           "bytes_sent": {
-            "median": 4066940,
-            "min": 4066886,
-            "max": 4068124
+            "median": 4971833,
+            "min": 4971666,
+            "max": 4971911
           },
           "peak_memory_bytes": {
-            "median": 718307328,
-            "min": 716660736,
-            "max": 719990784
+            "median": 441245696,
+            "min": 428920832,
+            "max": 447242240
           },
           "image_size_bytes": {
-            "median": 83897413,
-            "min": 83897389,
-            "max": 83897437
+            "median": 84749239,
+            "min": 84749236,
+            "max": 84749325
           },
           "cpu_usec": {
-            "median": 3714114,
-            "min": 3710672,
-            "max": 3841673
+            "median": 5516976,
+            "min": 5341709,
+            "max": 5610175
           },
           "pod_start_seconds": {
-            "median": 1.3221218748949468,
-            "min": 1.1865465412847698,
-            "max": 1.4822565829381347
+            "median": 1.6190534578636289,
+            "min": 1.4936262089759111,
+            "max": 1.910421417094767
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -1890,44 +1890,44 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 2.294847,
-            "min": 2.267695,
-            "max": 2.401439
+            "median": 2.882477,
+            "min": 2.820388,
+            "max": 2.918821
           },
           "bytes_written": {
-            "median": 20480,
-            "min": 20480,
-            "max": 20480
+            "median": 80015360,
+            "min": 80015360,
+            "max": 80015360
           },
           "bytes_received": {
-            "median": 82511775,
-            "min": 82467624,
-            "max": 82520136
+            "median": 83350523,
+            "min": 83346530,
+            "max": 83556344
           },
           "bytes_sent": {
-            "median": 4092437,
-            "min": 4092286,
-            "max": 4105436
+            "median": 5021346,
+            "min": 5015508,
+            "max": 5026263
           },
           "peak_memory_bytes": {
-            "median": 717422592,
-            "min": 716206080,
-            "max": 718884864
+            "median": 441077760,
+            "min": 439177216,
+            "max": 451883008
           },
           "image_size_bytes": {
-            "median": 83926018,
-            "min": 83926015,
-            "max": 83926146
+            "median": 84800524,
+            "min": 84800325,
+            "max": 84800770
           },
           "cpu_usec": {
-            "median": 3775291,
-            "min": 3624421,
-            "max": 3844176
+            "median": 5543494,
+            "min": 5485758,
+            "max": 5706235
           },
           "pod_start_seconds": {
-            "median": 1.6558807920664549,
-            "min": 1.6506774579174817,
-            "max": 1.6682623331435025
+            "median": 1.3255988750606775,
+            "min": 1.3017950421199203,
+            "max": 1.624812999740243
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -1938,44 +1938,44 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 2.261568,
-            "min": 2.253442,
-            "max": 2.347854
+            "median": 2.82261,
+            "min": 2.790027,
+            "max": 2.845751
           },
           "bytes_written": {
-            "median": 20480,
-            "min": 20480,
-            "max": 20480
+            "median": 80015360,
+            "min": 80015360,
+            "max": 80015360
           },
           "bytes_received": {
-            "median": 82445526,
-            "min": 82443807,
-            "max": 82447865
+            "median": 83298191,
+            "min": 83297118,
+            "max": 83310210
           },
           "bytes_sent": {
-            "median": 4051033,
-            "min": 4050587,
-            "max": 4051920
+            "median": 4957474,
+            "min": 4956884,
+            "max": 4960424
           },
           "peak_memory_bytes": {
-            "median": 716771328,
-            "min": 711802880,
-            "max": 717881344
+            "median": 440193024,
+            "min": 429764608,
+            "max": 442486784
           },
           "image_size_bytes": {
-            "median": 83897395,
-            "min": 83897394,
-            "max": 83897400
+            "median": 84749404,
+            "min": 84749264,
+            "max": 84749406
           },
           "cpu_usec": {
-            "median": 3729229,
-            "min": 3664812,
-            "max": 3779373
+            "median": 5569404,
+            "min": 5457005,
+            "max": 5585203
           },
           "pod_start_seconds": {
-            "median": 1.6576100420206785,
-            "min": 1.6371891251765192,
-            "max": 1.6613805419765413
+            "median": 1.6224058330990374,
+            "min": 1.6199135826900601,
+            "max": 1.6392312501557171
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -1988,44 +1988,44 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 0.753999,
-            "min": 0.75011,
-            "max": 0.774575
+            "median": 0.146544,
+            "min": 0.107124,
+            "max": 0.150279
           },
           "bytes_written": {
-            "median": 36864,
-            "min": 36864,
-            "max": 36864
+            "median": 49152,
+            "min": 49152,
+            "max": 49152
           },
           "bytes_received": {
-            "median": 84039929,
-            "min": 84035700,
-            "max": 84182420
+            "median": 172946,
+            "min": 172718,
+            "max": 173084
           },
           "bytes_sent": {
-            "median": 48338,
-            "min": 47570,
-            "max": 49536
+            "median": 169622,
+            "min": 169557,
+            "max": 169634
           },
           "peak_memory_bytes": {
-            "median": 333090816,
-            "min": 332980224,
-            "max": 333271040
+            "median": 7643136,
+            "min": 7442432,
+            "max": 8253440
           },
           "image_size_bytes": {
-            "median": 83897399,
-            "min": 83897350,
-            "max": 83897416
+            "median": 84749354,
+            "min": 84749250,
+            "max": 84749536
           },
           "cpu_usec": {
-            "median": 1095302,
-            "min": 1079256,
-            "max": 1122861
+            "median": 62704,
+            "min": 62286,
+            "max": 64498
           },
           "pod_start_seconds": {
-            "median": 1.6505437917076051,
-            "min": 1.6252270420081913,
-            "max": 1.679372875019908
+            "median": 1.6131967082619667,
+            "min": 1.2207825002260506,
+            "max": 1.6154615837149322
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -2036,44 +2036,44 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 2.320721,
-            "min": 2.315722,
-            "max": 2.33542
+            "median": 2.902149,
+            "min": 2.855511,
+            "max": 2.926155
           },
           "bytes_written": {
-            "median": 36864,
-            "min": 36864,
-            "max": 36864
+            "median": 80031744,
+            "min": 80031744,
+            "max": 80031744
           },
           "bytes_received": {
-            "median": 82457347,
-            "min": 82453900,
-            "max": 82460348
+            "median": 83852640,
+            "min": 83700136,
+            "max": 83866242
           },
           "bytes_sent": {
-            "median": 4073305,
-            "min": 4072896,
-            "max": 4073712
+            "median": 5123606,
+            "min": 5121062,
+            "max": 5125908
           },
           "peak_memory_bytes": {
-            "median": 715689984,
-            "min": 713805824,
-            "max": 716406784
+            "median": 443772928,
+            "min": 441114624,
+            "max": 447336448
           },
           "image_size_bytes": {
-            "median": 83897399,
-            "min": 83897350,
-            "max": 83897416
+            "median": 84749354,
+            "min": 84749250,
+            "max": 84749536
           },
           "cpu_usec": {
-            "median": 3697411,
-            "min": 3650636,
-            "max": 3804515
+            "median": 5526785,
+            "min": 5441711,
+            "max": 5630937
           },
           "pod_start_seconds": {
-            "median": 1.5319613749161363,
-            "min": 1.3376239999197423,
-            "max": 1.6527958330698311
+            "median": 1.8069246248342097,
+            "min": 1.7892150417901576,
+            "max": 1.9682086249813437
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -2084,44 +2084,44 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 2.391105,
-            "min": 2.334335,
-            "max": 2.407703
+            "median": 2.838756,
+            "min": 2.801432,
+            "max": 2.886011
           },
           "bytes_written": {
-            "median": 36864,
-            "min": 36864,
-            "max": 36864
+            "median": 80039936,
+            "min": 80039936,
+            "max": 80039936
           },
           "bytes_received": {
-            "median": 86436211,
-            "min": 86402777,
-            "max": 86991439
+            "median": 83619623,
+            "min": 83491685,
+            "max": 84143447
           },
           "bytes_sent": {
-            "median": 4104336,
-            "min": 4104020,
-            "max": 4107339
+            "median": 5171974,
+            "min": 5170904,
+            "max": 5175038
           },
           "peak_memory_bytes": {
-            "median": 722898944,
-            "min": 721469440,
-            "max": 723083264
+            "median": 432656384,
+            "min": 431960064,
+            "max": 434343936
           },
           "image_size_bytes": {
-            "median": 83926026,
-            "min": 83926008,
-            "max": 83926037
+            "median": 84800554,
+            "min": 84800333,
+            "max": 84800658
           },
           "cpu_usec": {
-            "median": 3768579,
-            "min": 3751554,
-            "max": 3831636
+            "median": 5575728,
+            "min": 5571844,
+            "max": 5625542
           },
           "pod_start_seconds": {
-            "median": 1.5926287090405822,
-            "min": 1.58233483415097,
-            "max": 1.686232749838382
+            "median": 1.6312917917966843,
+            "min": 1.5642925836145878,
+            "max": 1.6709392918273807
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -2132,44 +2132,44 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 0.723778,
-            "min": 0.718775,
-            "max": 0.724661
+            "median": 0.074709,
+            "min": 0.069906,
+            "max": 0.078815
           },
           "bytes_written": {
-            "median": 36864,
-            "min": 36864,
-            "max": 36864
+            "median": 53248,
+            "min": 53248,
+            "max": 53248
           },
           "bytes_received": {
-            "median": 84031759,
-            "min": 84031578,
-            "max": 84033448
+            "median": 166046,
+            "min": 165572,
+            "max": 166253
           },
           "bytes_sent": {
-            "median": 36683,
-            "min": 36021,
-            "max": 36705
+            "median": 13039,
+            "min": 12429,
+            "max": 13377
           },
           "peak_memory_bytes": {
-            "median": 333086720,
-            "min": 333066240,
-            "max": 333209600
+            "median": 7385088,
+            "min": 7192576,
+            "max": 7487488
           },
           "image_size_bytes": {
-            "median": 83897399,
-            "min": 83897350,
-            "max": 83897416
+            "median": 84749354,
+            "min": 84749250,
+            "max": 84749536
           },
           "cpu_usec": {
-            "median": 1093420,
-            "min": 1087073,
-            "max": 1099079
+            "median": 57742,
+            "min": 57239,
+            "max": 63701
           },
           "pod_start_seconds": {
-            "median": 1.6826698747463524,
-            "min": 1.6065892921760678,
-            "max": 1.6867965003475547
+            "median": 1.6193719170987606,
+            "min": 1.5180917079560459,
+            "max": 1.6464289580471814
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -2960,29 +2960,29 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 7.171904,
-            "min": 7.008418,
-            "max": 7.201334
+            "median": 7.041548,
+            "min": 6.965604,
+            "max": 7.09806
           },
           "bytes_written": {
-            "median": 797192192,
-            "min": 742457344,
-            "max": 801284096
+            "median": 308748288,
+            "min": 308748288,
+            "max": 308748288
           },
           "bytes_received": {
-            "median": 309609148,
-            "min": 309605744,
-            "max": 309618648
+            "median": 309604830,
+            "min": 309600672,
+            "max": 309669908
           },
           "bytes_sent": {
-            "median": 1474312,
-            "min": 1474182,
-            "max": 1474738
+            "median": 1472824,
+            "min": 1470910,
+            "max": 1474624
           },
           "peak_memory_bytes": {
-            "median": 2543726592,
-            "min": 2540630016,
-            "max": 2549620736
+            "median": 1377169408,
+            "min": 1367638016,
+            "max": 1381122048
           },
           "image_size_bytes": {
             "median": 2097993,
@@ -2990,14 +2990,14 @@
             "max": 2097993
           },
           "cpu_usec": {
-            "median": 18581008,
-            "min": 18510130,
-            "max": 18679306
+            "median": 22915417,
+            "min": 22771751,
+            "max": 22985279
           },
           "pod_start_seconds": {
-            "median": 1.4801357500255108,
-            "min": 1.4612090839073062,
-            "max": 1.5191804580390453
+            "median": 1.6116888746619225,
+            "min": 1.6016588332131505,
+            "max": 1.696957416832447
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -3008,29 +3008,29 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 7.355424,
-            "min": 7.05441,
-            "max": 7.428873
+            "median": 7.050083,
+            "min": 6.967515,
+            "max": 7.087125
           },
           "bytes_written": {
-            "median": 797118464,
-            "min": 767619072,
-            "max": 800985088
+            "median": 308748288,
+            "min": 308748288,
+            "max": 308748288
           },
           "bytes_received": {
-            "median": 309817304,
-            "min": 309618044,
-            "max": 310436088
+            "median": 309603788,
+            "min": 309602602,
+            "max": 309605330
           },
           "bytes_sent": {
-            "median": 1479687,
-            "min": 1467045,
-            "max": 1490661
+            "median": 1474769,
+            "min": 1474225,
+            "max": 1475963
           },
           "peak_memory_bytes": {
-            "median": 2529804288,
-            "min": 2478039040,
-            "max": 2544107520
+            "median": 1383645184,
+            "min": 1377509376,
+            "max": 1392603136
           },
           "image_size_bytes": {
             "median": 2097961,
@@ -3038,14 +3038,14 @@
             "max": 2097961
           },
           "cpu_usec": {
-            "median": 18969707,
-            "min": 18555975,
-            "max": 19068180
+            "median": 22891729,
+            "min": 22768145,
+            "max": 23064312
           },
           "pod_start_seconds": {
-            "median": 1.2812040839344263,
-            "min": 1.2702351659536362,
-            "max": 1.3777070422656834
+            "median": 1.7864204160869122,
+            "min": 1.6890031658113003,
+            "max": 1.9879528330639005
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -3056,29 +3056,29 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 7.480254,
-            "min": 7.181395,
-            "max": 8.224313
+            "median": 7.068077,
+            "min": 6.904821,
+            "max": 7.078185
           },
           "bytes_written": {
-            "median": 809713664,
-            "min": 801140736,
-            "max": 1190117376
+            "median": 308748288,
+            "min": 308748288,
+            "max": 308748288
           },
           "bytes_received": {
-            "median": 309699326,
-            "min": 309614106,
-            "max": 309789054
+            "median": 309602590,
+            "min": 309600408,
+            "max": 309909392
           },
           "bytes_sent": {
-            "median": 1473848,
-            "min": 1472568,
-            "max": 1474172
+            "median": 1472470,
+            "min": 1471410,
+            "max": 1474512
           },
           "peak_memory_bytes": {
-            "median": 2546126848,
-            "min": 2507427840,
-            "max": 2555789312
+            "median": 1363460096,
+            "min": 1362911232,
+            "max": 1395740672
           },
           "image_size_bytes": {
             "median": 2097964,
@@ -3086,14 +3086,14 @@
             "max": 2097964
           },
           "cpu_usec": {
-            "median": 18870698,
-            "min": 18652003,
-            "max": 18879410
+            "median": 22634576,
+            "min": 22589315,
+            "max": 23222227
           },
           "pod_start_seconds": {
-            "median": 1.4276451668702066,
-            "min": 1.4153566667810082,
-            "max": 1.432431667111814
+            "median": 1.6459982921369374,
+            "min": 1.5835022078827024,
+            "max": 1.6930383336730301
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -3104,29 +3104,29 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 7.152952,
-            "min": 7.126029,
-            "max": 7.779177
+            "median": 7.133548,
+            "min": 7.015074,
+            "max": 7.164215
           },
           "bytes_written": {
-            "median": 805691392,
-            "min": 805269504,
-            "max": 805879808
+            "median": 308748288,
+            "min": 308748288,
+            "max": 308748288
           },
           "bytes_received": {
-            "median": 309604310,
-            "min": 309600548,
-            "max": 309614096
+            "median": 309606466,
+            "min": 309598804,
+            "max": 309856104
           },
           "bytes_sent": {
-            "median": 83464,
-            "min": 82906,
-            "max": 83566
+            "median": 82900,
+            "min": 81952,
+            "max": 83302
           },
           "peak_memory_bytes": {
-            "median": 2547343360,
-            "min": 2545098752,
-            "max": 2551599104
+            "median": 1388503040,
+            "min": 1370849280,
+            "max": 1405767680
           },
           "image_size_bytes": {
             "median": 2097993,
@@ -3134,14 +3134,14 @@
             "max": 2097993
           },
           "cpu_usec": {
-            "median": 18687108,
-            "min": 18656014,
-            "max": 18881534
+            "median": 23019003,
+            "min": 22686671,
+            "max": 23099475
           },
           "pod_start_seconds": {
-            "median": 1.4499515416100621,
-            "min": 1.4073666660115123,
-            "max": 1.4545580418780446
+            "median": 1.6313271666876972,
+            "min": 1.594472666271031,
+            "max": 1.723860917147249
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -3154,29 +3154,29 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 8.067871,
-            "min": 7.862907,
-            "max": 8.432462
+            "median": 7.2665,
+            "min": 7.150435,
+            "max": 7.31572
           },
           "bytes_written": {
-            "median": 778895360,
-            "min": 774967296,
-            "max": 783691776
+            "median": 308756480,
+            "min": 308756480,
+            "max": 308756480
           },
           "bytes_received": {
-            "median": 346062552,
-            "min": 346060682,
-            "max": 346185522
+            "median": 309294882,
+            "min": 309293518,
+            "max": 309296543
           },
           "bytes_sent": {
-            "median": 36531735,
-            "min": 36531599,
-            "max": 37120401
+            "median": 11605991,
+            "min": 11604173,
+            "max": 11606824
           },
           "peak_memory_bytes": {
-            "median": 2577920000,
-            "min": 2575847424,
-            "max": 2601410560
+            "median": 1394790400,
+            "min": 1377849344,
+            "max": 1395728384
           },
           "image_size_bytes": {
             "median": 2097993,
@@ -3184,14 +3184,14 @@
             "max": 2097993
           },
           "cpu_usec": {
-            "median": 18890537,
-            "min": 18833444,
-            "max": 19078052
+            "median": 23496957,
+            "min": 23165923,
+            "max": 23562730
           },
           "pod_start_seconds": {
-            "median": 1.5209069172851741,
-            "min": 1.4156295843422413,
-            "max": 1.5727433329448104
+            "median": 1.6668167081661522,
+            "min": 1.5639122077263892,
+            "max": 1.6766170421615243
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -3202,29 +3202,29 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 8.159847,
-            "min": 7.752101,
-            "max": 9.198742
+            "median": 7.256857,
+            "min": 7.132216,
+            "max": 7.395036
           },
           "bytes_written": {
-            "median": 809787392,
-            "min": 793513984,
-            "max": 1190121472
+            "median": 308752384,
+            "min": 308752384,
+            "max": 308752384
           },
           "bytes_received": {
-            "median": 309687995,
-            "min": 309654233,
-            "max": 309889507
+            "median": 309626692,
+            "min": 309626524,
+            "max": 309819610
           },
           "bytes_sent": {
-            "median": 36537742,
-            "min": 36533758,
-            "max": 36718934
+            "median": 11620275,
+            "min": 11619498,
+            "max": 11624070
           },
           "peak_memory_bytes": {
-            "median": 2540744704,
-            "min": 2529099776,
-            "max": 2565316608
+            "median": 1378250752,
+            "min": 1373679616,
+            "max": 1394667520
           },
           "image_size_bytes": {
             "median": 2097961,
@@ -3232,14 +3232,14 @@
             "max": 2097961
           },
           "cpu_usec": {
-            "median": 18763596,
-            "min": 18716432,
-            "max": 18826054
+            "median": 23297716,
+            "min": 23263804,
+            "max": 23987509
           },
           "pod_start_seconds": {
-            "median": 1.8541057920083404,
-            "min": 1.0034099998883903,
-            "max": 1.9579922086559236
+            "median": 1.5788763328455389,
+            "min": 1.319964500144124,
+            "max": 1.6321447077207267
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -3250,29 +3250,29 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 7.998684,
-            "min": 7.688918,
-            "max": 8.363667
+            "median": 7.14725,
+            "min": 7.114434,
+            "max": 7.162126
           },
           "bytes_written": {
-            "median": 774971392,
-            "min": 774447104,
-            "max": 846217216
+            "median": 308756480,
+            "min": 308756480,
+            "max": 308756480
           },
           "bytes_received": {
-            "median": 346061130,
-            "min": 346056088,
-            "max": 346292370
+            "median": 309286497,
+            "min": 309285832,
+            "max": 309296836
           },
           "bytes_sent": {
-            "median": 36620799,
-            "min": 36542359,
-            "max": 37178727
+            "median": 11605524,
+            "min": 11602798,
+            "max": 11607162
           },
           "peak_memory_bytes": {
-            "median": 2576756736,
-            "min": 2571886592,
-            "max": 2584895488
+            "median": 1377832960,
+            "min": 1377325056,
+            "max": 1379033088
           },
           "image_size_bytes": {
             "median": 2097964,
@@ -3280,14 +3280,14 @@
             "max": 2097964
           },
           "cpu_usec": {
-            "median": 18935145,
-            "min": 18888403,
-            "max": 18964615
+            "median": 23248548,
+            "min": 23175900,
+            "max": 23439334
           },
           "pod_start_seconds": {
-            "median": 1.4497387502342463,
-            "min": 1.4398000002838671,
-            "max": 1.7781560830771923
+            "median": 1.685541957616806,
+            "min": 1.661728165578097,
+            "max": 1.694412250071764
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -3298,29 +3298,29 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 1.553654,
-            "min": 1.5477,
-            "max": 1.556028
+            "median": 0.156299,
+            "min": 0.144566,
+            "max": 0.17246
           },
           "bytes_written": {
-            "median": 53248,
-            "min": 53248,
-            "max": 53248
+            "median": 69632,
+            "min": 69632,
+            "max": 69632
           },
           "bytes_received": {
-            "median": 345306813,
-            "min": 345306647,
-            "max": 345887749
+            "median": 423077,
+            "min": 423024,
+            "max": 423092
           },
           "bytes_sent": {
-            "median": 84379,
-            "min": 84051,
-            "max": 85369
+            "median": 16191,
+            "min": 16191,
+            "max": 16191
           },
           "peak_memory_bytes": {
-            "median": 1284345856,
-            "min": 1284308992,
-            "max": 1284718592
+            "median": 18395136,
+            "min": 18296832,
+            "max": 18432000
           },
           "image_size_bytes": {
             "median": 2097993,
@@ -3328,14 +3328,14 @@
             "max": 2097993
           },
           "cpu_usec": {
-            "median": 4009557,
-            "min": 3993781,
-            "max": 4080758
+            "median": 139851,
+            "min": 139365,
+            "max": 142463
           },
           "pod_start_seconds": {
-            "median": 1.4793819161131978,
-            "min": 1.3481932077556849,
-            "max": 1.527689625043422
+            "median": 1.6434231246821582,
+            "min": 1.6284004161134362,
+            "max": 1.6781051657162607
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -4126,44 +4126,44 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 2.652845,
-            "min": 2.646928,
-            "max": 2.700686
+            "median": 2.817575,
+            "min": 2.799994,
+            "max": 2.842442
           },
           "bytes_written": {
-            "median": 16384,
-            "min": 16384,
-            "max": 16384
+            "median": 43335680,
+            "min": 43335680,
+            "max": 43335680
           },
           "bytes_received": {
-            "median": 44548783,
-            "min": 44548741,
-            "max": 44582009
+            "median": 44542570,
+            "min": 44541941,
+            "max": 44545643
           },
           "bytes_sent": {
-            "median": 4841725,
-            "min": 4841562,
-            "max": 4842579
+            "median": 4843286,
+            "min": 4842825,
+            "max": 4844363
           },
           "peak_memory_bytes": {
-            "median": 396943360,
-            "min": 396820480,
-            "max": 396984320
+            "median": 253276160,
+            "min": 253235200,
+            "max": 261738496
           },
           "image_size_bytes": {
-            "median": 48086491,
-            "min": 48086484,
-            "max": 48086493
+            "median": 48086487,
+            "min": 48086487,
+            "max": 48086496
           },
           "cpu_usec": {
-            "median": 3020630,
-            "min": 3016982,
-            "max": 3068508
+            "median": 3889760,
+            "min": 3799968,
+            "max": 3890255
           },
           "pod_start_seconds": {
-            "median": 1.7516506249085069,
-            "min": 1.7185277082026005,
-            "max": 1.7617343328893185
+            "median": 1.656432833056897,
+            "min": 1.6534111248329282,
+            "max": 1.6760642919689417
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -4174,44 +4174,44 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 2.666131,
-            "min": 2.6115,
-            "max": 2.695081
+            "median": 2.814634,
+            "min": 2.743065,
+            "max": 2.863622
           },
           "bytes_written": {
-            "median": 16384,
-            "min": 16384,
-            "max": 16384
+            "median": 43335680,
+            "min": 43335680,
+            "max": 43335680
           },
           "bytes_received": {
-            "median": 44559194,
-            "min": 44547993,
-            "max": 45412211
+            "median": 44880972,
+            "min": 44549510,
+            "max": 45003721
           },
           "bytes_sent": {
-            "median": 4848560,
-            "min": 4845237,
-            "max": 4848956
+            "median": 4849590,
+            "min": 4849473,
+            "max": 4851738
           },
           "peak_memory_bytes": {
-            "median": 396894208,
-            "min": 396853248,
-            "max": 396902400
+            "median": 253128704,
+            "min": 253112320,
+            "max": 253353984
           },
           "image_size_bytes": {
-            "median": 48086488,
-            "min": 48086483,
-            "max": 48086499
+            "median": 48086487,
+            "min": 48086487,
+            "max": 48086488
           },
           "cpu_usec": {
-            "median": 3014553,
-            "min": 3010898,
-            "max": 3049651
+            "median": 3891325,
+            "min": 3834507,
+            "max": 3894336
           },
           "pod_start_seconds": {
-            "median": 1.4442654582671821,
-            "min": 1.2558844173327088,
-            "max": 1.468238249886781
+            "median": 1.635531209409237,
+            "min": 1.0887762079946697,
+            "max": 2.0518792080692947
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -4222,44 +4222,44 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 2.69004,
-            "min": 2.673869,
-            "max": 2.726178
+            "median": 2.964201,
+            "min": 2.929435,
+            "max": 2.965998
           },
           "bytes_written": {
-            "median": 16384,
-            "min": 16384,
-            "max": 16384
+            "median": 43335680,
+            "min": 43335680,
+            "max": 43335680
           },
           "bytes_received": {
-            "median": 44674443,
-            "min": 44671852,
-            "max": 44675693
+            "median": 44820747,
+            "min": 44672170,
+            "max": 44893358
           },
           "bytes_sent": {
-            "median": 5148237,
-            "min": 5147614,
-            "max": 5149049
+            "median": 5151446,
+            "min": 5150865,
+            "max": 5152034
           },
           "peak_memory_bytes": {
-            "median": 397058048,
-            "min": 397000704,
-            "max": 397217792
+            "median": 253423616,
+            "min": 253202432,
+            "max": 253587456
           },
           "image_size_bytes": {
-            "median": 48389483,
-            "min": 48389470,
-            "max": 48389492
+            "median": 48389473,
+            "min": 48389472,
+            "max": 48389481
           },
           "cpu_usec": {
-            "median": 3098528,
-            "min": 3098342,
-            "max": 3114248
+            "median": 3982506,
+            "min": 3947830,
+            "max": 4065538
           },
           "pod_start_seconds": {
-            "median": 1.706136958207935,
-            "min": 1.7051654998213053,
-            "max": 1.7484197500161827
+            "median": 1.66334025003016,
+            "min": 1.3498112079687417,
+            "max": 1.6879021250642836
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -4270,44 +4270,44 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 2.620728,
-            "min": 2.569447,
-            "max": 2.678167
+            "median": 2.866626,
+            "min": 2.800814,
+            "max": 2.90345
           },
           "bytes_written": {
-            "median": 16384,
-            "min": 16384,
-            "max": 16384
+            "median": 43335680,
+            "min": 43335680,
+            "max": 43335680
           },
           "bytes_received": {
-            "median": 44545021,
-            "min": 44543167,
-            "max": 44551506
+            "median": 44543029,
+            "min": 44541929,
+            "max": 44550788
           },
           "bytes_sent": {
-            "median": 4841457,
-            "min": 4839830,
-            "max": 4843474
+            "median": 4844090,
+            "min": 4841639,
+            "max": 4845024
           },
           "peak_memory_bytes": {
-            "median": 396898304,
-            "min": 396824576,
-            "max": 396939264
+            "median": 253173760,
+            "min": 253169664,
+            "max": 259493888
           },
           "image_size_bytes": {
-            "median": 48086493,
-            "min": 48086487,
-            "max": 48086498
+            "median": 48086484,
+            "min": 48086481,
+            "max": 48086499
           },
           "cpu_usec": {
-            "median": 3012639,
-            "min": 2993665,
-            "max": 3025672
+            "median": 3835872,
+            "min": 3824044,
+            "max": 3968410
           },
           "pod_start_seconds": {
-            "median": 1.7100918339565396,
-            "min": 1.7042938750237226,
-            "max": 1.7414749166928232
+            "median": 1.6748705422505736,
+            "min": 1.6641328749246895,
+            "max": 1.7254446670413017
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -4320,44 +4320,44 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 0.551645,
-            "min": 0.543777,
-            "max": 0.570353
+            "median": 0.091565,
+            "min": 0.086282,
+            "max": 0.097452
           },
           "bytes_written": {
-            "median": 32768,
-            "min": 32768,
-            "max": 32768
+            "median": 45056,
+            "min": 45056,
+            "max": 45056
           },
           "bytes_received": {
-            "median": 48218579,
-            "min": 48181839,
-            "max": 48306030
+            "median": 102925,
+            "min": 102908,
+            "max": 103145
           },
           "bytes_sent": {
-            "median": 41062,
-            "min": 39938,
-            "max": 42038
+            "median": 100617,
+            "min": 100600,
+            "max": 100617
           },
           "peak_memory_bytes": {
-            "median": 182657024,
-            "min": 182591488,
-            "max": 182681600
+            "median": 6066176,
+            "min": 5804032,
+            "max": 6963200
           },
           "image_size_bytes": {
-            "median": 48086492,
-            "min": 48086481,
-            "max": 48086499
+            "median": 48086488,
+            "min": 48086487,
+            "max": 48086489
           },
           "cpu_usec": {
-            "median": 665841,
-            "min": 664996,
-            "max": 670871
+            "median": 48218,
+            "min": 48077,
+            "max": 48665
           },
           "pod_start_seconds": {
-            "median": 1.7295774170197546,
-            "min": 1.7265319172292948,
-            "max": 1.7568369582295418
+            "median": 1.6648041661828756,
+            "min": 1.6316447500139475,
+            "max": 1.6697671245783567
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -4368,44 +4368,44 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 2.645796,
-            "min": 2.589672,
-            "max": 2.689842
+            "median": 2.865741,
+            "min": 2.795957,
+            "max": 2.887253
           },
           "bytes_written": {
-            "median": 32768,
-            "min": 32768,
-            "max": 32768
+            "median": 43352064,
+            "min": 43352064,
+            "max": 43352064
           },
           "bytes_received": {
-            "median": 44555983,
-            "min": 44554673,
-            "max": 44559500
+            "median": 44554086,
+            "min": 44552113,
+            "max": 44555536
           },
           "bytes_sent": {
-            "median": 4851613,
-            "min": 4850234,
-            "max": 4853219
+            "median": 4929895,
+            "min": 4929799,
+            "max": 4932529
           },
           "peak_memory_bytes": {
-            "median": 396836864,
-            "min": 396754944,
-            "max": 396840960
+            "median": 253202432,
+            "min": 253116416,
+            "max": 253313024
           },
           "image_size_bytes": {
-            "median": 48086492,
-            "min": 48086481,
-            "max": 48086499
+            "median": 48086488,
+            "min": 48086487,
+            "max": 48086489
           },
           "cpu_usec": {
-            "median": 3033998,
-            "min": 3018358,
-            "max": 3044363
+            "median": 3954232,
+            "min": 3797550,
+            "max": 4003629
           },
           "pod_start_seconds": {
-            "median": 1.5173832918517292,
-            "min": 1.3392161666415632,
-            "max": 1.5614268747158349
+            "median": 1.9615097921341658,
+            "min": 1.6787373330444098,
+            "max": 2.0618238751776516
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -4416,44 +4416,44 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 2.794241,
-            "min": 2.783138,
-            "max": 2.817254
+            "median": 2.829834,
+            "min": 2.825236,
+            "max": 2.897127
           },
           "bytes_written": {
-            "median": 32768,
-            "min": 32768,
-            "max": 32768
+            "median": 43360256,
+            "min": 43360256,
+            "max": 43360256
           },
           "bytes_received": {
-            "median": 49679635,
-            "min": 49514030,
-            "max": 49827702
+            "median": 44758467,
+            "min": 44757697,
+            "max": 45337485
           },
           "bytes_sent": {
-            "median": 5160955,
-            "min": 5158442,
-            "max": 5162454
+            "median": 5235031,
+            "min": 5234088,
+            "max": 5238176
           },
           "peak_memory_bytes": {
-            "median": 401993728,
-            "min": 401944576,
-            "max": 402059264
+            "median": 254119936,
+            "min": 253825024,
+            "max": 254144512
           },
           "image_size_bytes": {
-            "median": 48389472,
-            "min": 48389467,
-            "max": 48389484
+            "median": 48389478,
+            "min": 48389473,
+            "max": 48389478
           },
           "cpu_usec": {
-            "median": 3150178,
-            "min": 3144488,
-            "max": 3168930
+            "median": 4002604,
+            "min": 3908242,
+            "max": 4054085
           },
           "pod_start_seconds": {
-            "median": 1.7139558750204742,
-            "min": 1.7139057503081858,
-            "max": 1.7308486248366535
+            "median": 1.705018708948046,
+            "min": 1.6668456667102873,
+            "max": 1.7078052498400211
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -4464,44 +4464,44 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 0.520723,
-            "min": 0.506071,
-            "max": 0.543937
+            "median": 0.057425,
+            "min": 0.056294,
+            "max": 0.062585
           },
           "bytes_written": {
-            "median": 32768,
-            "min": 32768,
-            "max": 32768
+            "median": 49152,
+            "min": 49152,
+            "max": 49152
           },
           "bytes_received": {
-            "median": 48181864,
-            "min": 48175293,
-            "max": 48322992
+            "median": 96626,
+            "min": 96577,
+            "max": 96643
           },
           "bytes_sent": {
-            "median": 30118,
-            "min": 29992,
-            "max": 32560
+            "median": 12835,
+            "min": 12835,
+            "max": 13055
           },
           "peak_memory_bytes": {
-            "median": 182640640,
-            "min": 182591488,
-            "max": 182722560
+            "median": 5775360,
+            "min": 5619712,
+            "max": 5791744
           },
           "image_size_bytes": {
-            "median": 48086492,
-            "min": 48086481,
-            "max": 48086499
+            "median": 48086488,
+            "min": 48086487,
+            "max": 48086489
           },
           "cpu_usec": {
-            "median": 670256,
-            "min": 653962,
-            "max": 680574
+            "median": 44231,
+            "min": 44143,
+            "max": 44532
           },
           "pod_start_seconds": {
-            "median": 1.7169152083806694,
-            "min": 1.675275458022952,
-            "max": 1.7496980829164386
+            "median": 1.6553555419668555,
+            "min": 1.620525375008583,
+            "max": 1.666264375206083
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -5292,44 +5292,44 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 14.789583,
-            "min": 14.78947,
-            "max": 14.893205
+            "median": 14.926929,
+            "min": 14.872682,
+            "max": 45.218026
           },
           "bytes_written": {
-            "median": 106213376,
-            "min": 106213376,
-            "max": 106213376
+            "median": 28258304,
+            "min": 28258304,
+            "max": 47599616
           },
           "bytes_received": {
-            "median": 67721052,
-            "min": 67719040,
-            "max": 67725551
+            "median": 67739206,
+            "min": 67721027,
+            "max": 67749019
           },
           "bytes_sent": {
-            "median": 50003240,
-            "min": 49996482,
-            "max": 50004307
+            "median": 50016985,
+            "min": 50003815,
+            "max": 50024230
           },
           "peak_memory_bytes": {
-            "median": 528797696,
-            "min": 528601088,
-            "max": 529018880
+            "median": 431730688,
+            "min": 431661056,
+            "max": 432111616
           },
           "image_size_bytes": {
-            "median": 78027347,
-            "min": 78027346,
-            "max": 78027422
+            "median": 78027365,
+            "min": 78027338,
+            "max": 78027377
           },
           "cpu_usec": {
-            "median": 12130874,
-            "min": 12036824,
-            "max": 12174268
+            "median": 13133227,
+            "min": 13042448,
+            "max": 13281096
           },
           "pod_start_seconds": {
-            "median": 1.7195199159905314,
-            "min": 1.6853724587708712,
-            "max": 1.7242740415968
+            "median": 1.6471582078374922,
+            "min": 1.6460148333571851,
+            "max": 1.6826884169131517
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -5340,44 +5340,44 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 14.772272,
-            "min": 14.646019,
-            "max": 14.853148
+            "median": 14.794309,
+            "min": 14.784167,
+            "max": 15.249233
           },
           "bytes_written": {
-            "median": 106213376,
-            "min": 106213376,
-            "max": 106213376
+            "median": 28258304,
+            "min": 28258304,
+            "max": 28258304
           },
           "bytes_received": {
-            "median": 67724178,
-            "min": 67723946,
-            "max": 67727295
+            "median": 67720715,
+            "min": 67720473,
+            "max": 67783792
           },
           "bytes_sent": {
-            "median": 49998555,
-            "min": 49994425,
-            "max": 50004129
+            "median": 50005130,
+            "min": 50000617,
+            "max": 50069024
           },
           "peak_memory_bytes": {
-            "median": 528822272,
-            "min": 528625664,
-            "max": 528834560
+            "median": 431538176,
+            "min": 431439872,
+            "max": 431636480
           },
           "image_size_bytes": {
-            "median": 78027368,
-            "min": 78027346,
-            "max": 78027372
+            "median": 78027365,
+            "min": 78027336,
+            "max": 78027403
           },
           "cpu_usec": {
-            "median": 12154270,
-            "min": 12004650,
-            "max": 12268396
+            "median": 13047895,
+            "min": 13037745,
+            "max": 13074947
           },
           "pod_start_seconds": {
-            "median": 1.8116251253522933,
-            "min": 1.766858666203916,
-            "max": 1.9060740419663489
+            "median": 1.6079980828799307,
+            "min": 1.2836032090708613,
+            "max": 1.754798416979611
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -5388,44 +5388,44 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 15.211776,
-            "min": 14.995016,
-            "max": 15.441294
+            "median": 15.592283,
+            "min": 15.255612,
+            "max": 15.72642
           },
           "bytes_written": {
-            "median": 106213376,
-            "min": 106213376,
-            "max": 106213376
+            "median": 28258304,
+            "min": 28258304,
+            "max": 78483456
           },
           "bytes_received": {
-            "median": 68112704,
-            "min": 68109398,
-            "max": 68118101
+            "median": 68118756,
+            "min": 68112690,
+            "max": 68533904
           },
           "bytes_sent": {
-            "median": 50440474,
-            "min": 50438429,
-            "max": 50442067
+            "median": 50440396,
+            "min": 50432054,
+            "max": 50441358
           },
           "peak_memory_bytes": {
-            "median": 529453056,
-            "min": 529231872,
-            "max": 529518592
+            "median": 431988736,
+            "min": 431722496,
+            "max": 432119808
           },
           "image_size_bytes": {
-            "median": 78465580,
-            "min": 78465520,
-            "max": 78465585
+            "median": 78465547,
+            "min": 78465537,
+            "max": 78465575
           },
           "cpu_usec": {
-            "median": 12247083,
-            "min": 12236275,
-            "max": 12372662
+            "median": 13348632,
+            "min": 13152665,
+            "max": 13365705
           },
           "pod_start_seconds": {
-            "median": 1.715029665734619,
-            "min": 1.6366597916930914,
-            "max": 1.7284291670657694
+            "median": 1.63092679111287,
+            "min": 1.3197737918235362,
+            "max": 1.6655039582401514
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -5436,44 +5436,44 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 14.875725,
-            "min": 14.849833,
-            "max": 14.879263
+            "median": 14.913304,
+            "min": 14.748072,
+            "max": 15.160374
           },
           "bytes_written": {
-            "median": 106213376,
-            "min": 106213376,
-            "max": 106213376
+            "median": 28258304,
+            "min": 28258304,
+            "max": 28258304
           },
           "bytes_received": {
-            "median": 67721396,
-            "min": 67719241,
-            "max": 67751576
+            "median": 67716770,
+            "min": 67716509,
+            "max": 67949415
           },
           "bytes_sent": {
-            "median": 50001735,
-            "min": 49997704,
-            "max": 50019178
+            "median": 50001948,
+            "min": 49996672,
+            "max": 50003867
           },
           "peak_memory_bytes": {
-            "median": 528752640,
-            "min": 528642048,
-            "max": 528928768
+            "median": 431669248,
+            "min": 431431680,
+            "max": 431878144
           },
           "image_size_bytes": {
-            "median": 78027337,
-            "min": 78027327,
-            "max": 78027354
+            "median": 78027371,
+            "min": 78027346,
+            "max": 78027375
           },
           "cpu_usec": {
-            "median": 12232338,
-            "min": 12132021,
-            "max": 12243032
+            "median": 12942075,
+            "min": 12880887,
+            "max": 13242647
           },
           "pod_start_seconds": {
-            "median": 1.7162965419702232,
-            "min": 1.6238758750259876,
-            "max": 1.7462213328108191
+            "median": 1.670651291962713,
+            "min": 1.6656299997121096,
+            "max": 1.7796131670475006
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -5486,44 +5486,44 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 1.297878,
-            "min": 1.282153,
-            "max": 1.315699
+            "median": 0.09984,
+            "min": 0.097909,
+            "max": 0.104773
           },
           "bytes_written": {
-            "median": 12288,
-            "min": 12288,
-            "max": 12288
+            "median": 16384,
+            "min": 16384,
+            "max": 16384
           },
           "bytes_received": {
-            "median": 78141571,
-            "min": 78139265,
-            "max": 78203700
+            "median": 115192,
+            "min": 114696,
+            "max": 115265
           },
           "bytes_sent": {
-            "median": 30563,
-            "min": 29967,
-            "max": 30827
+            "median": 112970,
+            "min": 112691,
+            "max": 113372
           },
           "peak_memory_bytes": {
-            "median": 167198720,
-            "min": 167112704,
-            "max": 167399424
+            "median": 6213632,
+            "min": 6123520,
+            "max": 6397952
           },
           "image_size_bytes": {
-            "median": 78027368,
-            "min": 78027353,
-            "max": 78027435
+            "median": 78027356,
+            "min": 78027340,
+            "max": 78027359
           },
           "cpu_usec": {
-            "median": 1276447,
-            "min": 1273801,
-            "max": 1276611
+            "median": 47641,
+            "min": 47398,
+            "max": 56323
           },
           "pod_start_seconds": {
-            "median": 1.7458977922797203,
-            "min": 1.6885307081975043,
-            "max": 1.761000707745552
+            "median": 1.690766166895628,
+            "min": 1.6409715842455626,
+            "max": 1.6956742499023676
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -5534,44 +5534,44 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 14.933597,
-            "min": 14.879364,
-            "max": 44.939174
+            "median": 14.919927,
+            "min": 14.709392,
+            "max": 14.951499
           },
           "bytes_written": {
-            "median": 106221568,
-            "min": 106221568,
-            "max": 106221568
+            "median": 28266496,
+            "min": 28266496,
+            "max": 28266496
           },
           "bytes_received": {
-            "median": 67741148,
-            "min": 67724597,
-            "max": 67989740
+            "median": 67733068,
+            "min": 67725872,
+            "max": 67940372
           },
           "bytes_sent": {
-            "median": 50002708,
-            "min": 50001913,
-            "max": 50145611
+            "median": 50171389,
+            "min": 50114177,
+            "max": 50228777
           },
           "peak_memory_bytes": {
-            "median": 528855040,
-            "min": 528814080,
-            "max": 528924672
+            "median": 431591424,
+            "min": 431448064,
+            "max": 431767552
           },
           "image_size_bytes": {
-            "median": 78027368,
-            "min": 78027353,
-            "max": 78027435
+            "median": 78027356,
+            "min": 78027340,
+            "max": 78027359
           },
           "cpu_usec": {
-            "median": 12191736,
-            "min": 12177523,
-            "max": 12221570
+            "median": 13067818,
+            "min": 12993663,
+            "max": 13174841
           },
           "pod_start_seconds": {
-            "median": 1.8261261251755059,
-            "min": 1.1258418331854045,
-            "max": 1.9437583750113845
+            "median": 1.7119030002504587,
+            "min": 1.6637785001657903,
+            "max": 1.7725287089124322
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -5582,44 +5582,44 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 15.732131,
-            "min": 15.676023,
-            "max": 15.771043
+            "median": 15.447041,
+            "min": 15.329559,
+            "max": 15.45654
           },
           "bytes_written": {
-            "median": 156004352,
-            "min": 156004352,
-            "max": 156004352
+            "median": 28270592,
+            "min": 28270592,
+            "max": 28270592
           },
           "bytes_received": {
-            "median": 117950698,
-            "min": 117942629,
-            "max": 117955001
+            "median": 68218682,
+            "min": 68213004,
+            "max": 68220923
           },
           "bytes_sent": {
-            "median": 50451274,
-            "min": 50443679,
-            "max": 50459994
+            "median": 50543473,
+            "min": 50542750,
+            "max": 50545422
           },
           "peak_memory_bytes": {
-            "median": 580218880,
-            "min": 580210688,
-            "max": 580628480
+            "median": 432836608,
+            "min": 432574464,
+            "max": 432988160
           },
           "image_size_bytes": {
-            "median": 78465538,
-            "min": 78465521,
-            "max": 78465612
+            "median": 78465541,
+            "min": 78465492,
+            "max": 78465610
           },
           "cpu_usec": {
-            "median": 12777470,
-            "min": 12702107,
-            "max": 12819442
+            "median": 13354709,
+            "min": 13209627,
+            "max": 13444358
           },
           "pod_start_seconds": {
-            "median": 1.3917794581502676,
-            "min": 1.3898115418851376,
-            "max": 1.437964083161205
+            "median": 1.6720329173840582,
+            "min": 1.6264328327961266,
+            "max": 1.6850927080959082
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -5630,44 +5630,44 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 1.265635,
-            "min": 1.246835,
-            "max": 1.286815
+            "median": 0.064845,
+            "min": 0.054075,
+            "max": 0.070763
           },
           "bytes_written": {
-            "median": 12288,
-            "min": 12288,
-            "max": 12288
+            "median": 20480,
+            "min": 20480,
+            "max": 20480
           },
           "bytes_received": {
-            "median": 78141271,
-            "min": 78139671,
-            "max": 78428696
+            "median": 108897,
+            "min": 108689,
+            "max": 108956
           },
           "bytes_sent": {
-            "median": 25310,
-            "min": 24388,
-            "max": 25738
+            "median": 8828,
+            "min": 8490,
+            "max": 8828
           },
           "peak_memory_bytes": {
-            "median": 167141376,
-            "min": 167137280,
-            "max": 167333888
+            "median": 6275072,
+            "min": 6131712,
+            "max": 6463488
           },
           "image_size_bytes": {
-            "median": 78027368,
-            "min": 78027353,
-            "max": 78027435
+            "median": 78027356,
+            "min": 78027340,
+            "max": 78027359
           },
           "cpu_usec": {
-            "median": 1264506,
-            "min": 1256925,
-            "max": 1325517
+            "median": 43772,
+            "min": 43756,
+            "max": 44039
           },
           "pod_start_seconds": {
-            "median": 1.3962704576551914,
-            "min": 1.38348920783028,
-            "max": 1.4266690001823008
+            "median": 1.6339710000902414,
+            "min": 1.6242854590527713,
+            "max": 1.6989679159596562
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -6458,9 +6458,9 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 0.195815,
-            "min": 0.191725,
-            "max": 0.216247
+            "median": 0.203785,
+            "min": 0.181842,
+            "max": 0.207687
           },
           "bytes_written": {
             "median": 0,
@@ -6468,19 +6468,19 @@
             "max": 0
           },
           "bytes_received": {
-            "median": 3808432,
-            "min": 3808170,
-            "max": 3810942
+            "median": 3809310,
+            "min": 3809130,
+            "max": 4367328
           },
           "bytes_sent": {
-            "median": 8227,
-            "min": 8007,
-            "max": 8997
+            "median": 8791,
+            "min": 8721,
+            "max": 10193
           },
           "peak_memory_bytes": {
-            "median": 17993728,
-            "min": 17981440,
-            "max": 18165760
+            "median": 19857408,
+            "min": 19828736,
+            "max": 20439040
           },
           "image_size_bytes": {
             "median": 106,
@@ -6488,14 +6488,14 @@
             "max": 106
           },
           "cpu_usec": {
-            "median": 134313,
-            "min": 132149,
-            "max": 139260
+            "median": 178810,
+            "min": 178480,
+            "max": 191702
           },
           "pod_start_seconds": {
-            "median": 1.7856722082942724,
-            "min": 1.689295499585569,
-            "max": 1.806738874875009
+            "median": 1.6345577090978622,
+            "min": 1.5578886670991778,
+            "max": 1.7341361250728369
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -6506,9 +6506,9 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 0.205239,
-            "min": 0.202658,
-            "max": 0.223163
+            "median": 0.207235,
+            "min": 0.181468,
+            "max": 0.214232
           },
           "bytes_written": {
             "median": 0,
@@ -6516,19 +6516,19 @@
             "max": 0
           },
           "bytes_received": {
-            "median": 3809160,
-            "min": 3808302,
-            "max": 3810876
+            "median": 3808910,
+            "min": 3808580,
+            "max": 3983926
           },
           "bytes_sent": {
-            "median": 8996,
-            "min": 8358,
-            "max": 9856
+            "median": 8568,
+            "min": 8502,
+            "max": 9348
           },
           "peak_memory_bytes": {
-            "median": 18284544,
-            "min": 18157568,
-            "max": 18386944
+            "median": 20037632,
+            "min": 20000768,
+            "max": 20492288
           },
           "image_size_bytes": {
             "median": 106,
@@ -6536,14 +6536,14 @@
             "max": 106
           },
           "cpu_usec": {
-            "median": 137351,
-            "min": 134405,
-            "max": 146509
+            "median": 177754,
+            "min": 176469,
+            "max": 191556
           },
           "pod_start_seconds": {
-            "median": 1.6042884583584964,
-            "min": 1.6034686248749495,
-            "max": 2.0080909999087453
+            "median": 1.981773457955569,
+            "min": 1.7724193329922855,
+            "max": 2.025046749971807
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -6554,9 +6554,9 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 0.200327,
-            "min": 0.199465,
-            "max": 0.200829
+            "median": 0.205636,
+            "min": 0.195576,
+            "max": 0.224292
           },
           "bytes_written": {
             "median": 0,
@@ -6564,19 +6564,19 @@
             "max": 0
           },
           "bytes_received": {
-            "median": 3809162,
-            "min": 3808432,
-            "max": 4040255
+            "median": 3808514,
+            "min": 3808382,
+            "max": 3808866
           },
           "bytes_sent": {
-            "median": 9792,
-            "min": 7810,
-            "max": 10008
+            "median": 8502,
+            "min": 8436,
+            "max": 8568
           },
           "peak_memory_bytes": {
-            "median": 18345984,
-            "min": 18034688,
-            "max": 18444288
+            "median": 19812352,
+            "min": 19693568,
+            "max": 20348928
           },
           "image_size_bytes": {
             "median": 106,
@@ -6584,14 +6584,14 @@
             "max": 106
           },
           "cpu_usec": {
-            "median": 135923,
-            "min": 134431,
-            "max": 137373
+            "median": 177861,
+            "min": 176507,
+            "max": 201518
           },
           "pod_start_seconds": {
-            "median": 1.729966249782592,
-            "min": 1.704861291218549,
-            "max": 1.7600847911089659
+            "median": 1.6657093749381602,
+            "min": 1.5787072079256177,
+            "max": 1.7168735419400036
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -6602,9 +6602,9 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 0.176455,
-            "min": 0.171652,
-            "max": 0.179166
+            "median": 0.192201,
+            "min": 0.166133,
+            "max": 0.192814
           },
           "bytes_written": {
             "median": 0,
@@ -6612,19 +6612,19 @@
             "max": 0
           },
           "bytes_received": {
-            "median": 3806326,
-            "min": 3805512,
-            "max": 3806502
+            "median": 3805878,
+            "min": 3805592,
+            "max": 3806054
           },
           "bytes_sent": {
-            "median": 5863,
-            "min": 5399,
-            "max": 7117
+            "median": 5719,
+            "min": 5631,
+            "max": 5785
           },
           "peak_memory_bytes": {
-            "median": 18120704,
-            "min": 18096128,
-            "max": 18345984
+            "median": 19795968,
+            "min": 19558400,
+            "max": 20717568
           },
           "image_size_bytes": {
             "median": 106,
@@ -6632,14 +6632,14 @@
             "max": 106
           },
           "cpu_usec": {
-            "median": 133244,
-            "min": 131750,
-            "max": 136590
+            "median": 177609,
+            "min": 174810,
+            "max": 179850
           },
           "pod_start_seconds": {
-            "median": 1.7502615000121295,
-            "min": 1.7433956251479685,
-            "max": 1.776350666768849
+            "median": 1.634578791912645,
+            "min": 1.5789858750067651,
+            "max": 1.6401496673934162
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -6652,9 +6652,9 @@
         "app": {
           "n": 3,
           "seconds": {
-            "median": 0.236787,
-            "min": 0.233291,
-            "max": 0.244518
+            "median": 0.205213,
+            "min": 0.185579,
+            "max": 0.220786
           },
           "bytes_written": {
             "median": 4096,
@@ -6662,19 +6662,19 @@
             "max": 4096
           },
           "bytes_received": {
-            "median": 3826662,
-            "min": 3826268,
-            "max": 3827190
+            "median": 3828539,
+            "min": 3828335,
+            "max": 3861925
           },
           "bytes_sent": {
-            "median": 24251,
-            "min": 24251,
-            "max": 26143
+            "median": 26581,
+            "min": 26303,
+            "max": 26583
           },
           "peak_memory_bytes": {
-            "median": 18251776,
-            "min": 18079744,
-            "max": 18313216
+            "median": 20115456,
+            "min": 19898368,
+            "max": 20418560
           },
           "image_size_bytes": {
             "median": 106,
@@ -6682,14 +6682,14 @@
             "max": 106
           },
           "cpu_usec": {
-            "median": 150287,
-            "min": 143950,
-            "max": 152697
+            "median": 172736,
+            "min": 166012,
+            "max": 175098
           },
           "pod_start_seconds": {
-            "median": 1.7096843752078712,
-            "min": 1.7095129173249006,
-            "max": 1.7508098329417408
+            "median": 1.6151703749783337,
+            "min": 1.6003608340397477,
+            "max": 1.6301217498257756
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -6700,9 +6700,9 @@
         "cold": {
           "n": 3,
           "seconds": {
-            "median": 0.227348,
-            "min": 0.220345,
-            "max": 0.227947
+            "median": 0.226091,
+            "min": 0.224147,
+            "max": 0.231527
           },
           "bytes_written": {
             "median": 4096,
@@ -6710,19 +6710,19 @@
             "max": 4096
           },
           "bytes_received": {
-            "median": 3817373,
-            "min": 3817373,
-            "max": 3881359
+            "median": 3818222,
+            "min": 3817664,
+            "max": 3820502
           },
           "bytes_sent": {
-            "median": 23467,
-            "min": 22493,
-            "max": 24303
+            "median": 24942,
+            "min": 24780,
+            "max": 25770
           },
           "peak_memory_bytes": {
-            "median": 18157568,
-            "min": 18092032,
-            "max": 18497536
+            "median": 19742720,
+            "min": 19738624,
+            "max": 20213760
           },
           "image_size_bytes": {
             "median": 106,
@@ -6730,14 +6730,14 @@
             "max": 106
           },
           "cpu_usec": {
-            "median": 144325,
-            "min": 141323,
-            "max": 145444
+            "median": 193042,
+            "min": 189089,
+            "max": 199581
           },
           "pod_start_seconds": {
-            "median": 1.5637760828249156,
-            "min": 1.5208320408128202,
-            "max": 1.6980762910097837
+            "median": 2.08293474977836,
+            "min": 2.044923875015229,
+            "max": 2.143033124972135
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -6748,9 +6748,9 @@
         "deps": {
           "n": 3,
           "seconds": {
-            "median": 0.241543,
-            "min": 0.239418,
-            "max": 0.248426
+            "median": 0.217009,
+            "min": 0.213693,
+            "max": 0.2344
           },
           "bytes_written": {
             "median": 4096,
@@ -6758,19 +6758,19 @@
             "max": 4096
           },
           "bytes_received": {
-            "median": 3828570,
-            "min": 3827742,
-            "max": 3828842
+            "median": 3828038,
+            "min": 3827568,
+            "max": 3830282
           },
           "bytes_sent": {
-            "median": 25682,
-            "min": 24750,
-            "max": 27354
+            "median": 26697,
+            "min": 26575,
+            "max": 26971
           },
           "peak_memory_bytes": {
-            "median": 18214912,
-            "min": 18141184,
-            "max": 18321408
+            "median": 20324352,
+            "min": 20258816,
+            "max": 20463616
           },
           "image_size_bytes": {
             "median": 106,
@@ -6778,14 +6778,14 @@
             "max": 106
           },
           "cpu_usec": {
-            "median": 146955,
-            "min": 145377,
-            "max": 157252
+            "median": 187117,
+            "min": 170944,
+            "max": 189593
           },
           "pod_start_seconds": {
-            "median": 1.7264019162394106,
-            "min": 1.7173998751677573,
-            "max": 1.7484228326939046
+            "median": 1.6724950419738889,
+            "min": 1.6200226247310638,
+            "max": 1.6773486249148846
           },
           "daemon_start_seconds": {
             "median": 0,
@@ -6796,29 +6796,29 @@
         "repeat": {
           "n": 3,
           "seconds": {
-            "median": 0.109622,
-            "min": 0.105583,
-            "max": 0.126516
+            "median": 0.057182,
+            "min": 0.039814,
+            "max": 0.067663
           },
           "bytes_written": {
-            "median": 4096,
-            "min": 4096,
-            "max": 4096
+            "median": 16384,
+            "min": 16384,
+            "max": 16384
           },
           "bytes_received": {
-            "median": 3819450,
-            "min": 3819054,
-            "max": 3820968
+            "median": 18136,
+            "min": 18136,
+            "max": 18136
           },
           "bytes_sent": {
-            "median": 11868,
-            "min": 11406,
-            "max": 11868
+            "median": 8387,
+            "min": 8387,
+            "max": 8387
           },
           "peak_memory_bytes": {
-            "median": 8032256,
-            "min": 7970816,
-            "max": 8118272
+            "median": 4177920,
+            "min": 4108288,
+            "max": 4276224
           },
           "image_size_bytes": {
             "median": 106,
@@ -6826,14 +6826,14 @@
             "max": 106
           },
           "cpu_usec": {
-            "median": 59336,
-            "min": 57726,
-            "max": 67123
+            "median": 23561,
+            "min": 23420,
+            "max": 23822
           },
           "pod_start_seconds": {
-            "median": 1.7297627911902964,
-            "min": 1.7110886657610536,
-            "max": 1.7320011253468692
+            "median": 1.6413783328607678,
+            "min": 1.5815238752402365,
+            "max": 1.6531689171679318
           },
           "daemon_start_seconds": {
             "median": 0,

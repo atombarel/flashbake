@@ -5,9 +5,9 @@
   "versions": {
     "flashbake": {
       "version": "0.1.0",
-      "commit": "d73cc734124f04fb77e87e7fa69c813018e73760",
-      "sha256": "f85c9cc87774d01e890fa85f907bdb9eb6dde8c39eddd19f3ec74ed529a911cf",
-      "provenance": "Measured before commit. Rebuilt the crate from a git archive of this commit with cached dependencies and rustc 1.100.1, x86_64-unknown-linux-musl, release, LTO disabled. Binary SHA-256 matched the executable in the pod."
+      "commit": "83686fa95aa73e59a127b1b9989b10bd7e19ef8b",
+      "sha256": "b30ec08e32fcbc252138fe2214e06a4836901b9165c2721fe055cebdadd499aa",
+      "provenance": "Built from this commit with rustc 1.100.1, x86_64-unknown-linux-musl, release, LTO disabled. Reference Flashbake (fb, fbc) rows were measured on the same node on 2026-12-20; competitor rows, cpu4, and calibration remain from the initial d73cc734124f04fb77e87e7fa69c813018e73760 campaign."
     },
     "dind": "Docker Engine and CLI 29.10.2, buildx v0.39.1, docker driver",
     "buildkit": "buildkitd and buildctl v0.35.2 (44bd8481ac316b532d5514834d7796cfcd1f4ec6)",

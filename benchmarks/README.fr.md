@@ -2,7 +2,7 @@
 
 [English](README.md) · [Reproduire les mesures (anglais)](kubernetes/README.md) · [Résultats et étendues](kubernetes/results.json)
 
-Après modification du code, Flashbake obtient la médiane la plus basse pour les six scénarios. Sans changement, BuildKit avec cache de registre est le plus rapide pour npm, Go, Python et Debian. Flashbake avec cache de registre arrive en tête pour Node.js déjà compilé et le site statique.
+Flashbake obtient la médiane la plus basse sur les 24 cellules (à froid, code modifié, sans changement et dépendances modifiées), ainsi que le pic mémoire le plus bas sur chacun des six scénarios.
 
 Chaque construction s’exécute seule dans un pod neuf sans quota CPU. Le **gras** indique la médiane la plus basse de chaque colonne. Les trois premières lignes utilisent les réglages de cache par défaut. Les suivantes utilisent un cache de registre.
 
@@ -14,11 +14,11 @@ Médiane en secondes, construction et publication · 3 mesures par cellule.
 |---|---:|---:|---:|---:|
 | Docker-in-Docker | 62,30 | 60,76 | 61,24 | 60,74 |
 | Kaniko | 56,06 | 55,94 | 55,55 | 56,36 |
-| Flashbake | **9,78** | 9,35 | 7,46 | 9,82 |
+| Flashbake | 7,88 | 6,00 | 5,95 | 7,78 |
 | BuildKit + cache de registre | 49,85 | 53,67 | 7,21 | 52,75 |
 | BuildKit + cache de registre + `COPY --link` | 28,58 | 24,96 | 7,27 | 28,99 |
 | Kaniko + cache de registre | 63,69 | 63,56 | 63,64 | 63,61 |
-| Flashbake + cache de registre | 9,96 | **7,00** | **3,94** | **8,28** |
+| Flashbake + cache de registre | **7,81** | **3,86** | **3,73** | **6,97** |
 
 Ubuntu 24.04 avec Node.js 22 et les outils de compilation, environ 597 Mo décompressés. Les dépendances restaurées représentent 425 Mo et 32 186 fichiers. Le Dockerfile copie `node_modules`, puis tout le contexte. Un fichier témoin de cette arborescence simule le changement de dépendances. Le meilleur temps de BuildKit après modification du code utilise `COPY --link` deux fois.
 
@@ -30,10 +30,10 @@ Médiane en secondes, construction et publication · 3 mesures par cellule.
 |---|---:|---:|---:|---:|
 | Docker-in-Docker | 7,44 | 7,18 | 7,06 | 6,93 |
 | Kaniko | 6,96 | 7,16 | 6,98 | 7,05 |
-| Flashbake | **2,29** | 2,30 | 2,26 | **2,29** |
-| BuildKit + cache de registre | 7,02 | 4,93 | **0,33** | 5,93 |
+| Flashbake | **2,88** | 2,88 | 2,82 | 2,88 |
+| BuildKit + cache de registre | 7,02 | 4,93 | 0,33 | 5,93 |
 | Kaniko + cache de registre | 7,11 | 4,14 | 4,03 | 7,01 |
-| Flashbake + cache de registre | 2,32 | **0,75** | 0,72 | 2,39 |
+| Flashbake + cache de registre | 2,90 | **0,15** | **0,07** | **2,84** |
 
 Node.js 22 slim installe Express, Axios et Lodash à partir du fichier de verrouillage avant de copier le serveur. On ajoute ensuite Chalk.
 
@@ -45,10 +45,10 @@ Médiane en secondes, construction et publication · 3 mesures par cellule.
 |---|---:|---:|---:|---:|
 | Docker-in-Docker | 19,54 | 19,83 | 19,47 | 19,76 |
 | Kaniko | 25,67 | 25,96 | 25,50 | 25,66 |
-| Flashbake | **7,36** | **7,17** | 7,15 | **7,48** |
-| BuildKit + cache de registre | 22,40 | 21,18 | **0,45** | 21,29 |
+| Flashbake | **7,05** | **7,04** | 7,13 | **7,07** |
+| BuildKit + cache de registre | 22,40 | 21,18 | 0,45 | 21,29 |
 | Kaniko + cache de registre | 25,70 | 25,66 | 14,90 | 25,63 |
-| Flashbake + cache de registre | 8,16 | 8,07 | 1,55 | 8,00 |
+| Flashbake + cache de registre | 7,26 | 7,27 | **0,16** | 7,15 |
 
 Go 1.24 compile deux petits fichiers sans CGO. Seul l’exécutable rejoint l’image distroless. Les deux modifications imposent une recompilation.
 
@@ -60,10 +60,10 @@ Médiane en secondes, construction et publication · 3 mesures par cellule.
 |---|---:|---:|---:|---:|
 | Docker-in-Docker | 6,30 | 6,34 | 5,88 | 6,23 |
 | Kaniko | 5,66 | 5,67 | 5,66 | 5,86 |
-| Flashbake | 2,67 | 2,65 | 2,62 | **2,69** |
-| BuildKit + cache de registre | 5,70 | 3,16 | **0,29** | 5,41 |
+| Flashbake | **2,81** | 2,82 | 2,87 | 2,96 |
+| BuildKit + cache de registre | 5,70 | 3,16 | 0,29 | 5,41 |
 | Kaniko + cache de registre | 5,67 | 2,75 | 2,87 | 5,89 |
-| Flashbake + cache de registre | **2,65** | **0,55** | 0,52 | 2,79 |
+| Flashbake + cache de registre | 2,87 | **0,09** | **0,06** | **2,83** |
 
 Python 3.12 slim installe Requests puis copie le script. On ajoute ensuite Click.
 
@@ -75,10 +75,10 @@ Médiane en secondes, construction et publication · 3 mesures par cellule.
 |---|---:|---:|---:|---:|
 | Docker-in-Docker | 19,93 | 20,11 | 20,19 | 19,96 |
 | Kaniko | 18,96 | 18,73 | 18,65 | 19,19 |
-| Flashbake | **14,77** | 14,79 | 14,88 | **15,21** |
-| BuildKit + cache de registre | 16,80 | 4,08 | **0,21** | 16,72 |
+| Flashbake | **14,79** | 14,93 | 14,91 | 15,59 |
+| BuildKit + cache de registre | 16,80 | 4,08 | 0,21 | 16,72 |
 | Kaniko + cache de registre | 19,26 | 6,76 | 6,82 | 19,82 |
-| Flashbake + cache de registre | 14,93 | **1,30** | 1,27 | 15,73 |
+| Flashbake + cache de registre | 14,92 | **0,10** | **0,06** | **15,45** |
 
 Debian bookworm-slim installe Git, curl, les certificats et Python puis copie un fichier de révision. On ajoute ensuite jq.
 
@@ -90,10 +90,10 @@ Médiane en secondes, construction et publication · 3 mesures par cellule.
 |---|---:|---:|---:|---:|
 | Docker-in-Docker | 0,91 | 0,91 | 0,89 | 0,87 |
 | Kaniko | 0,70 | 0,70 | 0,70 | 0,71 |
-| Flashbake | **0,21** | **0,20** | 0,18 | **0,20** |
+| Flashbake | **0,21** | **0,20** | 0,19 | **0,21** |
 | BuildKit + cache de registre | 0,70 | 0,68 | 0,20 | 0,66 |
 | Kaniko + cache de registre | 0,73 | 0,69 | 0,36 | 0,76 |
-| Flashbake + cache de registre | 0,23 | 0,24 | **0,11** | 0,24 |
+| Flashbake + cache de registre | 0,23 | 0,21 | **0,06** | 0,22 |
 
 Alpine concatène le CSS et le HTML dans une instruction RUN. L’image finale part de scratch. Les deux modifications concernent respectivement le HTML et le CSS.
 
@@ -116,7 +116,7 @@ Tous les contextes, les données du registre et les répertoires temporaires mon
 
 ### Versions et vérification
 
-- Flashbake 0.1.0 au commit `d73cc734124f04fb77e87e7fa69c813018e73760`. Une recompilation après les mesures a reproduit le SHA-256 du binaire testé `f85c9cc87774d01e890fa85f907bdb9eb6dde8c39eddd19f3ec74ed529a911cf`.
+- Flashbake 0.1.0 au commit `83686fa95aa73e59a127b1b9989b10bd7e19ef8b` (SHA-256 `b30ec08e32fcbc252138fe2214e06a4836901b9165c2721fe055cebdadd499aa`) pour les 144 mesures de référence `fb` et `fbc`, remesurées sur le même nœud le 20 décembre 2026. Les mesures des concurrents, la série à 4 CPU et la calibration proviennent de la campagne initiale `d73cc734124f04fb77e87e7fa69c813018e73760`.
 - Docker Engine et CLI 29.10.2, buildx 0.39.1. Buildkitd autonome et buildctl 0.35.2.
 - Kaniko de Chainguard `3673df7a4880953bf5274f588b7f09da3f2f00af`. L’accès anonyme à l’image renvoyait HTTP 403. Nous avons donc compilé l’exécuteur sans modification avec Go 1.26.8. Les versions des images des démons ont été contrôlées séparément après les mesures.
 
@@ -148,7 +148,7 @@ Médiane en secondes, construction et publication · 5 mesures par cellule.
 
 ## Limites
 
-- Le gain de temps a un coût en espace. Après modification du code Node.js déjà compilé, les couches compressées pèsent 445 Mo avec Flashbake et 310 Mo avec Docker. Les deux instructions COPY incluent les dépendances. Flashbake envoie 121 Mo contre 106 Mo pour Docker et reçoit 204 Mo sans cache contre 1 Mo avec cache.
-- Le cache de registre peut ralentir la construction. Après modification du code Go, Flashbake prend 8,07 s avec cache et 7,17 s sans cache. Sans changement, BuildKit prend 0,45 s contre 1,55 s pour Flashbake avec cache.
+- Le gain de temps échange un léger taux de compression contre de la vitesse. Après modification du code Node.js déjà compilé, les couches compressées pèsent 324 Mo avec Flashbake contre 310 Mo avec Docker (BuildKit `--link` 416 Mo, Kaniko 463 Mo), la seconde instruction COPY dédupliquant les fichiers inchangés. Avec cache de registre, Flashbake envoie 2,8 Mo contre 106 Mo pour Docker et reçoit 2,7 Mo (204 Mo sans cache).
+- Le cache de registre conserve un faible coût d’export lorsque la compilation est invalidée. Après modification du code Go, Flashbake prend 7,27 s avec cache (export de 11,6 Mo de cache intermédiaire compressé) contre 7,04 s sans cache ; sans changement, Flashbake avec cache termine en 0,16 s (0,4 Mo reçu, 18 Mo de pic mémoire) contre 0,45 s pour BuildKit.
 - Trois mesures sur un nœud partagé ne permettent pas de prédire les performances ailleurs. L’éviction du cache de pages reste indicative. Les compteurs disque couvrent les écritures imputées à la tâche sur le périphérique Longhorn à la fin de la commande. Ils excluent la racine locale, le registre et les écritures différées. Les compteurs réseau incluent tout le trafic du pod.
 - Les [données brutes](kubernetes/raw/) et [statistiques](kubernetes/results.json) donnent les extrêmes, le démarrage, le temps CPU, la mémoire, le trafic et la taille des images selon les mesures disponibles. La série antérieure à 4 CPU ne détaille ni le temps CPU ni le démarrage du démon. [Guide de reproduction et de comparaison en anglais](kubernetes/README.md).
