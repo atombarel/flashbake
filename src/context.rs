@@ -810,7 +810,6 @@ impl ContextFiles<'_> {
             );
             matches.push((original, path));
         }
-        ensure!(!matches.is_empty(), "COPY {s}: no files matched");
         Ok(matches)
     }
 
@@ -886,7 +885,8 @@ impl ContextFiles<'_> {
                 files.push((original, path, parents));
             }
         }
-        ensure!(!files.is_empty(), "COPY requires at least one source");
+        // A multi-source COPY can have optional globs, e.g. Grafana release layouts.
+        ensure!(!files.is_empty(), "COPY: no files matched");
         let empty = Catalog::default();
         let (view, dest, uid, gid) = spec.destination(self.store, image, cache, &empty)?;
         let as_dir =

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 
-from upstream import PROJECTS, prepare
+from upstream import OFFICIAL, PROJECTS, prepare
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,7 +24,7 @@ def cases():
     for name, project in PROJECTS.items():
         yield Case(
             name,
-            "projects",
+            "official" if name in OFFICIAL else "projects",
             expected=project["expected"],
             args=tuple(project["args"]),
             paths=tuple(project["paths"]),
@@ -79,6 +79,10 @@ def cases():
         yield Case(name, suite, "compat/cases/" + name, "total=42")
 
     for name, recipe in {
+        "optional-glob": """FROM scratch AS release
+COPY input/a /bin/grafana
+FROM scratch
+COPY --from=release /bin/grafana* /bin/*/grafana* /bin/""",
         "config": """FROM scratch
 ARG PREFIX=/srv
 ENV HOME=${PREFIX}/app WORD="hello world"
@@ -132,9 +136,9 @@ CMD ["/probe"]""",
         yield Case(name, "copy", dockerfile=recipe + "\n")
 
 
-def materialize(case, path):
-    if case.suite == "projects":
-        return prepare(case.name, path)
+def materialize(case, path, platform=None):
+    if case.suite in ("official", "projects"):
+        return prepare(case.name, path, platform)
     if case.context:
         return ROOT / case.context
     (path / "input/sub").mkdir(parents=True)

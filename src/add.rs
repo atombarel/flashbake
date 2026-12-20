@@ -156,6 +156,7 @@ impl Add {
                     continue;
                 }
                 let matches = files.expand(src)?;
+                ensure!(!matches.is_empty(), "ADD {src}: no files matched");
                 let mut local = part.clone();
                 if matches.len() > 1 && !local.dest.ends_with('/') {
                     local.dest.push('/');

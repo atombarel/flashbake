@@ -1,0 +1,205 @@
+{
+  "official-grafana": {
+    "label": "Grafana",
+    "stack": "11.5.2 · Release archive + Ubuntu",
+    "repo": "grafana/grafana",
+    "ref": "v11.5.2",
+    "context": "",
+    "sha256": "222e3c9394d9526efe0e4d1789c5f2ede095df36c36ce578260566259bc7f19b",
+    "original": true,
+    "quick": false,
+    "paths": [
+      "/usr/share/grafana",
+      "/etc/grafana",
+      "/run.sh"
+    ],
+    "check": "Start Grafana and check the database in /api/health.",
+    "expected": "ok",
+    "args": [],
+    "port": 3000,
+    "endpoint": "/api/health",
+    "build_args": [
+      "BASE_IMAGE=ubuntu:24.04",
+      "GO_SRC=tgz-builder",
+      "JS_SRC=tgz-builder",
+      "GRAFANA_TGZ=release.tar.gz",
+      "JS_PLATFORM=linux/{arch}"
+    ],
+    "env": [
+      "GF_ANALYTICS_REPORTING_ENABLED=false",
+      "GF_ANALYTICS_CHECK_FOR_UPDATES=false"
+    ],
+    "release": {
+      "url": "https://dl.grafana.com/oss/release/grafana-11.5.2.linux-{arch}.tar.gz",
+      "amd64": "205b16da72842143a6fa1849126b7bd74b5d12a609387d3d037fb104440ea349",
+      "arm64": "f87b23b02b89feba93e2d020ad5e1b420c8ac0d3ff6ff57b6818fcf3781da50a"
+    }
+  },
+  "official-prometheus": {
+    "label": "Prometheus",
+    "stack": "3.17.0 · Release binaries + BusyBox",
+    "repo": "prometheus/prometheus",
+    "ref": "v3.17.0",
+    "context": "",
+    "sha256": "a55fa2e4434299eea144768fa77a6eef0d3bda52db35927e5b2d48d9bf2383d1",
+    "original": true,
+    "quick": true,
+    "paths": [
+      "/bin/prometheus",
+      "/bin/promtool",
+      "/etc/prometheus"
+    ],
+    "check": "Execute the PromQL query vector(42) through the HTTP API.",
+    "expected": "42",
+    "args": [],
+    "port": 9090,
+    "endpoint": "/api/v1/query?query=vector%2842%29",
+    "build_args": [
+      "ARCH={arch}"
+    ],
+    "release": {
+      "url": "https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-{arch}.tar.gz",
+      "amd64": "9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427",
+      "arm64": "149efa3659ecb9b656f49ed1c3f6527e5d069730a0f7f54e072afa8f2377ae04"
+    }
+  },
+  "official-traefik": {
+    "label": "Traefik",
+    "stack": "v3.7.23 · Reverse proxy",
+    "repo": "traefik/traefik-library-image",
+    "ref": "fdec4c97be7223a6b5253fcc56b2710ad87cf504",
+    "context": "v3.7/alpine",
+    "sha256": "c102d156c9b3b4f35fd0d42ac77993a74367067189d547660b80c71d14d7766c",
+    "original": true,
+    "quick": true,
+    "paths": [
+      "/usr/local/bin/traefik",
+      "/entrypoint.sh"
+    ],
+    "check": "Start the proxy and read router metrics from /api/overview.",
+    "expected": "routers",
+    "args": [
+      "--api.insecure=true",
+      "--global.checknewversion=false",
+      "--global.sendanonymoususage=false"
+    ],
+    "port": 8080,
+    "endpoint": "/api/overview"
+  },
+  "official-nginx": {
+    "label": "NGINX",
+    "stack": "1.30.9-alpine · Dynamic modules",
+    "repo": "nginx/docker-nginx",
+    "ref": "0f97ccfcfb9b2c1947583e741d33ee2535953ffa",
+    "context": "stable/alpine",
+    "sha256": "10f5d1307afc8645caa52c1913f12864b0cc9013da4c97cc4b0f6c0974bc0020",
+    "original": true,
+    "quick": false,
+    "paths": [
+      "/etc/nginx",
+      "/usr/share/nginx",
+      "/usr/lib/nginx"
+    ],
+    "check": "Serve the default welcome page through NGINX.",
+    "expected": "Welcome to nginx!",
+    "args": [],
+    "port": 80,
+    "caps": [
+      "CHOWN",
+      "SETUID",
+      "SETGID",
+      "DAC_OVERRIDE",
+      "NET_BIND_SERVICE"
+    ]
+  },
+  "official-caddy": {
+    "label": "Caddy",
+    "stack": "2.11.9-alpine · Signed release",
+    "repo": "caddyserver/caddy-docker",
+    "ref": "d322e6686bbce5622d98a04c84fadd43b5eb8c58",
+    "context": "2.11/alpine",
+    "sha256": "1ad4ad530127c94108b0614f5057caea46e7ca691adfcc7a928bedf979d61855",
+    "original": true,
+    "quick": false,
+    "paths": [
+      "/usr/bin/caddy",
+      "/etc/caddy",
+      "/usr/share/caddy"
+    ],
+    "check": "Serve the default site using the packaged Caddyfile.",
+    "expected": "Caddy",
+    "args": [],
+    "port": 80,
+    "caps": [
+      "NET_BIND_SERVICE"
+    ]
+  },
+  "official-postgres": {
+    "label": "PostgreSQL",
+    "stack": "17.12-bookworm · Debian packages",
+    "repo": "docker-library/postgres",
+    "ref": "5f4fd2610c1a678ef1bc7ec2962e39f32d895387",
+    "context": "17/bookworm",
+    "sha256": "629b0b723fb5ab8884f00a4e00ee8c54929cc998ee008b0e3b23fc11db92804a",
+    "original": true,
+    "quick": false,
+    "paths": [
+      "/usr/lib/postgresql/17",
+      "/usr/share/postgresql/17",
+      "/usr/local/bin/docker-entrypoint.sh"
+    ],
+    "check": "Initialize a cluster and execute SQL over a Unix socket.",
+    "expected": "sql=42",
+    "args": [
+      "bash",
+      "-ec",
+      "d=$(mktemp -d)\ninitdb -D \"$d\" -A trust\npg_ctl -D \"$d\" -o \"-c listen_addresses= -k /tmp\" -w start\npsql -h /tmp -d postgres -v ON_ERROR_STOP=1 -Atc \"CREATE TABLE t(i int); INSERT INTO t VALUES (19),(23); SELECT 'sql=' || sum(i) FROM t\"\npg_ctl -D \"$d\" -w stop"
+    ],
+    "user": "postgres"
+  },
+  "official-wordpress": {
+    "label": "WordPress",
+    "stack": "7.2.0-apache · PHP + Apache",
+    "repo": "docker-library/wordpress",
+    "ref": "fc1a546d6def72c1f3cd43cbc63d7320678243ca",
+    "context": "latest/php8.3/apache",
+    "sha256": "94ded6358c8a460e17b7dadc2de2db269ef28e10382a4bf89782031e09819a5c",
+    "original": true,
+    "quick": false,
+    "paths": [
+      "/usr/src/wordpress",
+      "/usr/local/bin/docker-entrypoint.sh",
+      "/usr/local/etc/php"
+    ],
+    "check": "Load WordPress version metadata and verify PHP database and graphics extensions.",
+    "expected": "wordpress=7.2",
+    "args": [
+      "php",
+      "-r",
+      "require \"/usr/src/wordpress/wp-includes/version.php\"; if (!extension_loaded(\"mysqli\") || !extension_loaded(\"gd\")) exit(1); echo \"wordpress=\".$wp_version;"
+    ]
+  },
+  "official-node": {
+    "label": "Node.js",
+    "stack": "24-bookworm-slim · Node + npm + Yarn",
+    "repo": "nodejs/docker-node",
+    "ref": "b2c4882ec26580c99b471818debd76e04aac40d7",
+    "context": "24/bookworm-slim",
+    "sha256": "14d8be7d5355d0e446280e16514f705115acc1d9a6966dc45d7ef933e6fc21f7",
+    "original": true,
+    "quick": false,
+    "paths": [
+      "/usr/local/bin/node",
+      "/usr/local/lib/node_modules/npm",
+      "/usr/local/bin/docker-entrypoint.sh"
+    ],
+    "check": "Round-trip compressed data through the filesystem as the node user.",
+    "expected": "node=24",
+    "args": [
+      "node",
+      "-e",
+      "const fs=require(\"fs\"),z=require(\"zlib\");fs.writeFileSync(\"/tmp/test.gz\",z.gzipSync(process.versions.node));console.log(\"node=\"+z.gunzipSync(fs.readFileSync(\"/tmp/test.gz\")))"
+    ],
+    "user": "node"
+  }
+}

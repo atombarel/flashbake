@@ -37,7 +37,10 @@ def render(rows, revision):
     projects = sorted(
         n for n, items in groups.items() if next(iter(items.values()))["suite"] == "projects"
     )
-    checks = sorted(set(groups) - set(projects))
+    official = sorted(
+        n for n, items in groups.items() if next(iter(items.values()))["suite"] == "official"
+    )
+    checks = sorted(set(groups) - set(projects) - set(official))
 
     def passed(name):
         return all(groups[name][p]["status"] == "pass" for p in platforms)
@@ -45,14 +48,14 @@ def render(rows, revision):
     def score(names):
         return f"{sum(map(passed, names))} / {len(names)}"
 
-    title = f"Flashbake · {score(projects)} projects · {score(checks)} checks · {revision[:10]}"
+    title = f"Flashbake · {score(official)} official images · {score(projects)} projects · {score(checks)} checks · {revision[:10]}"
     summary = [
         f"## {title}",
         "",
         "Project | " + " | ".join(platforms),
         "--- | " + " | ".join(["---"] * len(platforms)),
     ]
-    for n in projects + [n for n in checks if not passed(n)]:
+    for n in official + projects + [n for n in checks if not passed(n)]:
         summary.append(n + " | " + " | ".join(groups[n][p]["status"] for p in platforms))
     summary.append("\nA project passes only when every tested platform passes.")
     base = "https://github.com/atombarel/flashbake"
@@ -65,10 +68,11 @@ def render(rows, revision):
         if project:
             url = f"https://github.com/{project['repo']}"
             rev = project["ref"]
-            label = e(project["repo"].split("/")[-1])
+            label = e(project.get("label", project["repo"].split("/")[-1]))
+            dockerfile = (Path(project.get("context", "")) / "Dockerfile").as_posix()
             source = f"{url}/tree/{rev}"
             recipe = (
-                f"{url}/blob/{rev}/Dockerfile"
+                f"{url}/blob/{rev}/{dockerfile}"
                 if project["original"]
                 else f"{base}/blob/{revision}/compat/projects/{name}.Dockerfile"
             )
@@ -106,6 +110,8 @@ def render(rows, revision):
     data = {
         "REV": e(revision[:10]),
         "COMMIT": e(revision),
+        "OFFICIAL": score(official),
+        "IMAGES": table(official),
         "PROJECTS": score(projects),
         "CHECKS": score(checks),
         "ARCH": str(len(platforms)),

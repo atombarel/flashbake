@@ -88,7 +88,21 @@ def command(args, log, timeout=60, env=None):
     return result.stdout.strip()
 
 
-def probe_http(tag, token, port, expected, log):
+def matches_response(case, body):
+    if case.name == "official-grafana":
+        return json.loads(body).get("database") == case.expected
+    if case.name == "official-prometheus":
+        payload = json.loads(body)
+        values = payload.get("data", {}).get("result", [])
+        return payload.get("status") == "success" and any(
+            row["value"][1] == case.expected for row in values
+        )
+    return case.expected.encode() in body
+
+
+def probe_http(tag, token, port, case, log):
+    project = PROJECTS[case.name]
+    expected = case.expected
     command(
         [
             "docker",
@@ -100,7 +114,10 @@ def probe_http(tag, token, port, expected, log):
             "--security-opt=no-new-privileges",
             "-p",
             f"127.0.0.1::{port}",
+            *("--cap-add=" + cap for cap in project.get("caps", [])),
+            *("--env=" + value for value in project.get("env", [])),
             tag,
+            *case.args,
         ],
         log,
     )
@@ -109,9 +126,10 @@ def probe_http(tag, token, port, expected, log):
     while time.monotonic() < deadline:
         conn = http.client.HTTPConnection("127.0.0.1", int(mapped), timeout=3)
         try:
-            conn.request("GET", "/")
+            conn.request("GET", project.get("endpoint", "/"))
             response = conn.getresponse()
-            if response.status == 200 and expected.encode() in response.read():
+            body = response.read()
+            if response.status == 200 and matches_response(case, body):
                 return
         except (OSError, http.client.HTTPException):
             pass
@@ -127,6 +145,9 @@ def evaluate(engine, case, context, tmp, log, binary, target):
     tag = "fb-compat:" + token
     env = dict(os.environ, FLASHBAKE_ENGINE="native")
     build = [binary, "build"] if engine == "native" else ["docker", "buildx", "build"]
+    project = PROJECTS.get(case.name, {})
+    for arg in project.get("build_args", []):
+        build.extend(["--build-arg", arg.format(arch=target.split("/")[1])])
     archive = tmp / "root.tar"
     cleanup = [["image", "rm", tag]]
     try:
@@ -138,7 +159,7 @@ def evaluate(engine, case, context, tmp, log, binary, target):
                 target,
                 "--provenance=false",
                 "--no-cache",
-                "--network=default" if case.suite == "projects" else "--network=none",
+                "--network=default" if case.name in PROJECTS else "--network=none",
                 "--progress=plain",
                 "-t",
                 tag,
@@ -160,7 +181,7 @@ def evaluate(engine, case, context, tmp, log, binary, target):
         files = manifest(archive, case.paths)
         if port := PROJECTS.get(case.name, {}).get("port"):
             cleanup.insert(0, ["rm", "-fv", token])
-            probe_http(tag, token, port, case.expected, log)
+            probe_http(tag, token, port, case, log)
         elif case.expected:
             cleanup.insert(0, ["rm", "-fv", token])
             # Merge stderr for tools such as nginx -t.
@@ -174,6 +195,7 @@ def evaluate(engine, case, context, tmp, log, binary, target):
                     "--network=none",
                     "--cap-drop=ALL",
                     "--security-opt=no-new-privileges",
+                    *(["--user", project["user"]] if "user" in project else []),
                     tag,
                     *case.args,
                 ],
@@ -211,8 +233,14 @@ def run(case, opts):
     with tempfile.TemporaryDirectory() as work, (opts.out / (case.name + ".log")).open("w") as log:
         tmp = Path(work)
         try:
-            context = materialize(case, tmp)
-        except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
+            context = materialize(case, tmp, opts.platform)
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            tarfile.TarError,
+            subprocess.SubprocessError,
+        ) as error:
             log.write(str(error))
             row.update(status="source-error", error=str(error))
             return row
@@ -222,7 +250,13 @@ def run(case, opts):
             start = time.monotonic()
             try:
                 results.append(evaluate(engine, case, context, tmp, log, opts.bin, opts.platform))
-            except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                tarfile.TarError,
+                subprocess.SubprocessError,
+            ) as error:
                 log.write(str(error) + "\n")
                 row.update(status=engine + "-error", error=str(error))
                 return row
@@ -249,7 +283,7 @@ def select(opts):
         selected = [
             c
             for c in selected
-            if (c.suite != "projects" or PROJECTS[c.name]["quick"])
+            if (c.name not in PROJECTS or PROJECTS[c.name]["quick"])
             and (
                 c.suite != "copy" or int(hashlib.sha256(c.name.encode()).hexdigest(), 16) % 25 == 0
             )
@@ -262,6 +296,7 @@ def main():
     parser.add_argument("--suite", default="all")
     parser.add_argument("--case", action="append")
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--groups", action="store_true")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--shard", type=int, default=0)
     parser.add_argument("--shards", type=int, default=1)
@@ -275,6 +310,12 @@ def main():
     selected = select(opts)
     if not selected or (opts.case and set(opts.case) != {c.name for c in selected}):
         parser.error("unknown case or empty selection")
+    if opts.groups:
+        groups = sorted({c.suite for c in selected if c.name not in PROJECTS})
+        groups.extend(f"project{i}" for i in range(4 if opts.quick else 8))
+        groups.extend(c.name for c in selected if c.suite == "official")
+        print(json.dumps(groups))
+        return
     if opts.list:
         for case in selected:
             print(case.name)

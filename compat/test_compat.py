@@ -38,6 +38,51 @@ class CompatibilityTests(unittest.TestCase):
             {c.name.split("-")[1] for c in quick}, {"file", "stage", "link", "glob", "tree"}
         )
 
+    def test_official_images(self):
+        from upstream import OFFICIAL
+
+        opts = Namespace(suite="official", quick=False, case=None, shard=0, shards=1)
+        images = select(opts)
+        self.assertCountEqual([c.name for c in images], OFFICIAL)
+        for case in images:
+            source = OFFICIAL[case.name]
+            self.assertTrue(source["original"] and case.paths and case.expected)
+            self.assertRegex(source["sha256"], r"^[0-9a-f]{64}$")
+            if "release" in source:
+                for arch in ("amd64", "arm64"):
+                    self.assertRegex(source["release"][arch], r"^[0-9a-f]{64}$")
+        opts.quick = True
+        self.assertCountEqual(
+            [c.name for c in select(opts)], ["official-prometheus", "official-traefik"]
+        )
+        page, summary = render(
+            [
+                {
+                    "name": "official-postgres",
+                    "suite": "official",
+                    "platform": "linux/arm64",
+                    "status": "pass",
+                }
+            ],
+            "rev",
+        )
+        self.assertIn("1 / 1 official images", summary)
+        self.assertIn("/17/bookworm/Dockerfile", page)
+
+    def test_official_probes(self):
+        from run import matches_response
+
+        images = {c.name: c for c in cases() if c.suite == "official"}
+        self.assertTrue(matches_response(images["official-grafana"], b'{"database":"ok"}'))
+        self.assertFalse(
+            matches_response(images["official-grafana"], b'{"database":"failed","other":"ok"}')
+        )
+        query = b'{"status":"success","data":{"result":[{"value":[42,"42"]}]}}'
+        self.assertTrue(matches_response(images["official-prometheus"], query))
+        self.assertFalse(
+            matches_response(images["official-prometheus"], query.replace(b'"42"', b'"43"'))
+        )
+
     def test_project_matrix(self):
         from upstream import PROJECTS
 

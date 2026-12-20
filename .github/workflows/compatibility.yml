@@ -23,6 +23,8 @@ env:
 
 jobs:
   build:
+    outputs:
+      groups: ${{ steps.matrix.outputs.groups }}
     strategy:
       fail-fast: false
       matrix:
@@ -33,6 +35,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - id: matrix
+        run: echo "groups=$(python3 compat/run.py --groups $PROFILE)" >> "$GITHUB_OUTPUT"
       - run: python3 -m unittest discover -s compat
       - run: cargo build --locked --release --config profile.release.lto=false
       - uses: actions/upload-artifact@v4
@@ -47,7 +51,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        group: ${{ fromJSON((github.event_name == 'pull_request' || inputs.quick) && '["core","web","services","scripts","managed","compiled","project0","project1","project2","project3"]' || '["core","web","services","scripts","managed","compiled","project0","project1","project2","project3","project4","project5","project6","project7"]') }}
+        group: ${{ fromJSON(needs.build.outputs.groups) }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
@@ -82,7 +86,9 @@ jobs:
           FLASHBAKE_CACHE: ${{ runner.temp }}/flashbake
         run: |
           args=(--suite "$GROUP")
-          if [[ "$GROUP" == project* ]]; then
+          if [[ "$GROUP" == official-* ]]; then
+            args=(--case "$GROUP")
+          elif [[ "$GROUP" == project* ]]; then
             shards=8
             if [[ "$PROFILE" == "--quick" ]]; then shards=4; fi
             args=(--suite projects --shards "$shards" --shard "${GROUP#project}")

@@ -22,8 +22,9 @@ section{padding:10px 16px;overflow-wrap:anywhere}section p,section h4{margin:6px
 <header><b>Flashbake</b><a href="https://github.com/atombarel/flashbake/commit/{{COMMIT}}">{{REV}}</a></header>
 <h1>BuildKit compatibility</h1>
 <p>Native Flashbake and BuildKit 0.33.1 build the same sources. Each project must pass on every listed architecture. Expand a row for its source, recipe, runtime probe and comparison scope. Times include image export, inspection and probes.</p>
-<article><div><b>{{PROJECTS}}</b><small>Projects passing</small></div><div><b>{{CHECKS}}</b><small>Fixture tests passing</small></div><div><b>{{ARCH}}</b><small>Architectures</small></div></article>
+<article><div><b>{{OFFICIAL}}</b><small>Official images passing</small></div><div><b>{{PROJECTS}}</b><small>Projects passing</small></div><div><b>{{CHECKS}}</b><small>Fixture tests passing</small></div><div><b>{{ARCH}}</b><small>Architectures</small></div></article>
 <nav><input type=search aria-label="Filter results" placeholder="Find a project"><label><input type=checkbox> Failures only</label><a href="results.json">Results JSON</a></nav>
+<h2>Official image recipes</h2>{{IMAGES}}
 <h2>Open-source projects</h2>{{APPS}}
 <h2>Focused tests and examples</h2>{{TESTS}}
 <footer><a href="https://github.com/atombarel/flashbake/blob/{{COMMIT}}/compat/README.md">Method and limitations</a> · <a href="https://github.com/atombarel/flashbake/actions/workflows/compatibility.yml">Actions logs</a></footer>
