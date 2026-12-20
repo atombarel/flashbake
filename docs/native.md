@@ -1,6 +1,6 @@
 # Référence du moteur natif
 
-`FLASHBAKE_ENGINE=native` impose le moteur Rust pendant les essais. Les commandes de ce guide utilisent le binaire `flashbake` directement. Pour le raccourci `docker build`, consulter le [guide de démarrage](../README.md#reprendre-les-commandes-docker-existantes).
+`FLASHBAKE_ENGINE=native` impose le moteur Rust pendant les essais. Les commandes de ce guide utilisent le binaire `flashbake` directement. Pour le raccourci `docker build`, consulter le [guide de démarrage](guide.fr.md#reprendre-les-commandes-docker-existantes).
 
 ## Plateformes et registres
 
@@ -78,7 +78,9 @@ Les heredocs de `COPY` et `ADD` acceptent un délimiteur cité pour conserver le
 
 ## Worker Linux
 
-Le worker utilise `crun`, `unshare` et OverlayFS. Préférer un compte non privilégié avec les plages d’UID et de GID décrites dans le [README](../README.md#essayer-sur-linux-x86-64). `FLASHBAKE_JOBS` limite le nombre d’étapes indépendantes en parallèle. Par défaut le moteur utilise jusqu’à quatre processeurs disponibles. Chaque branche dispose de son propre worker et de son propre plafond de tmpfs.
+`FLASHBAKE_RUNTIME=auto` privilégie `crun` si le test des espaces de noms réussit. Sinon, le [mode pod](pod-mode.md) peut exécuter les `RUN` en root dans un conteneur jetable qui satisfait les garde-fous. Il remplace la racine du conteneur. Pour imposer un moteur local, choisir `FLASHBAKE_RUNTIME=crun` ou `FLASHBAKE_RUNTIME=pod`.
+
+Le worker OCI utilise `crun`, `unshare` et OverlayFS. Préférer un compte non privilégié avec les plages d’UID et de GID décrites dans le [guide pratique](guide.fr.md#essayer-sur-linux-x86-64). `FLASHBAKE_JOBS` limite le nombre d’étapes indépendantes en parallèle. Par défaut le moteur utilise jusqu’à quatre processeurs disponibles. Chaque branche dispose de son propre worker et de son propre plafond de tmpfs.
 
 Depuis macOS ou une autre machine Linux, `FLASHBAKE_WORKER` peut désigner un exécutable local de confiance. Il reçoit un seul argument `worker` et doit lancer la même version de Flashbake sous Linux. Cet exemple suppose que le nom `builder` est déjà configuré dans SSH.
 
@@ -199,4 +201,4 @@ Les requêtes `check`, `targets`, `outline` et `subrequests.describe` n’exécu
 {"exemple.local/dockerfile:v2": "/opt/flashbake/frontends/exemple"}
 ```
 
-L’exécutable reçoit le Dockerfile sur stdin et renvoie un Dockerfile standard sur stdout. Il s’exécute sur le contrôleur dans un répertoire temporaire, avec un environnement limité. Un Dockerfile ne peut choisir que les entrées configurées. Les frontends d’image qui nécessitent le protocole de passerelle BuildKit restent du ressort du [moteur de compatibilité](../README.md#moteur-de-compatibilité-optionnel).
+L’exécutable reçoit le Dockerfile sur stdin et renvoie un Dockerfile standard sur stdout. Il s’exécute sur le contrôleur dans un répertoire temporaire, avec un environnement limité. Un Dockerfile ne peut choisir que les entrées configurées. Les frontends d’image qui nécessitent le protocole de passerelle BuildKit restent du ressort du [moteur de compatibilité](guide.fr.md#moteur-de-compatibilité-optionnel).
