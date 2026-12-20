@@ -1441,6 +1441,7 @@ ENV ROOT=C:\work\data `
     LITERAL=`$FILE
 LABEL VALUE="C:\path\to\file"
 CMD echo one `
+  # ignored continuation comment
   two
 "#,
     );

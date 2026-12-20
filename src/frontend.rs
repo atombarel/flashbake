@@ -240,12 +240,7 @@ impl Stage {
                 } else {
                     serde_json::from_value(self.config()["Shell"].clone())?
                 };
-                args.push(
-                    shell
-                        .value
-                        .replace(&format!("{}\r\n", self.escape), "")
-                        .replace(&format!("{}\n", self.escape), ""),
-                );
+                args.push(shell_command(shell.value, self.escape));
                 args
             }
             _ => bail!("unsupported command form"),
@@ -345,7 +340,9 @@ impl Stage {
                             cmd.insert(0, "CMD".into());
                             cmd
                         }
-                        Command::Shell(cmd) => vec!["CMD-SHELL".into(), cmd.value.to_owned()],
+                        Command::Shell(cmd) => {
+                            vec!["CMD-SHELL".into(), shell_command(cmd.value, self.escape)]
+                        }
                         _ => bail!("unsupported healthcheck"),
                     },
                     _ => bail!("unsupported healthcheck form"),
@@ -922,6 +919,24 @@ impl Builder<'_> {
         }
         stage.image.history(&history, result.is_none())
     }
+}
+
+// The parser keeps the original shell span, including Dockerfile comments.
+// Join physical lines before handing the command to the shell. Heredoc bodies
+// are supplied separately and must retain their comments and newlines.
+fn shell_command(raw: &str, escape: char) -> String {
+    let mut command = String::with_capacity(raw.len());
+    for (i, line) in raw.split_inclusive('\n').enumerate() {
+        if i > 0 && (line.trim().is_empty() || line.trim_start().starts_with('#')) {
+            continue;
+        }
+        let part = line
+            .strip_suffix('\n')
+            .and_then(|s| s.trim_end_matches([' ', '\t', '\r']).strip_suffix(escape))
+            .unwrap_or(line);
+        command.push_str(part);
+    }
+    command
 }
 
 fn run_command(
