@@ -13,15 +13,15 @@ input{padding:10px;border:1px solid #adc0b5;border-radius:6px;max-width:180px;fo
 .columns,summary{display:grid;grid-template-columns:1fr repeat({{ARCH}},minmax(76px,16%));gap:6px;align-items:center}
 .columns{padding:12px 10px;color:#51655b;font-size:12px}summary{cursor:pointer;padding:13px 10px;list-style:none}
 summary::-webkit-details-marker{display:none}summary:hover,details[open] summary{background:#edf4ee}
-details{border-top:1px solid #d5dfd9}section{padding:4px 16px;background:white}strong{overflow-wrap:anywhere}
+details{border-top:1px solid #d5dfd9}section{background:white}strong{overflow-wrap:anywhere}
 small{display:block;color:#596b63;font-weight:400}span{font-size:12px;font-weight:650;width:fit-content;padding:3px 9px;border-radius:6px;overflow-wrap:anywhere;max-width:100%}
 .ok{color:#076340;background:#d9f3e5}.bad{color:#8f2f17;background:#ffe5db}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;padding-bottom:14px}
-h2{font-size:21px;letter-spacing:-.03em}footer{margin:40px 0}label{cursor:pointer}nav{margin:22px 0}
+section{padding:10px 16px;overflow-wrap:anywhere}section p,section h4{margin:6px 0}section h4{border-top:1px solid #d5dfd9;padding-top:10px}h2{font-size:21px;letter-spacing:-.03em}footer{margin:40px 0}label{cursor:pointer}nav{margin:22px 0}
 @media(max-width:550px){body{padding:20px 12px}article{padding:16px}article div{min-width:95px}article small{font-size:11px}summary,.columns{padding:12px 3px}strong{font-size:14px}}
 </style>
 <header><b>Flashbake</b><a href="https://github.com/atombarel/flashbake/commit/{{COMMIT}}">{{REV}}</a></header>
 <h1>BuildKit compatibility</h1>
-<p>Native Flashbake and BuildKit 0.33.1 build the same sources. Each project must pass on every listed architecture. Expand a row for its source, recipe, runtime probe and comparison scope.</p>
+<p>Native Flashbake and BuildKit 0.33.1 build the same sources. Each project must pass on every listed architecture. Expand a row for its source, recipe, runtime probe and comparison scope. Times include image export, inspection and probes.</p>
 <article><div><b>{{PROJECTS}}</b><small>Projects passing</small></div><div><b>{{CHECKS}}</b><small>Fixture tests passing</small></div><div><b>{{ARCH}}</b><small>Architectures</small></div></article>
 <nav><input type=search aria-label="Filter results" placeholder="Find a project"><label><input type=checkbox> Failures only</label><a href="results.json">Results JSON</a></nav>
 <h2>Open-source projects</h2>{{APPS}}

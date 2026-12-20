@@ -80,7 +80,18 @@ def render(rows, revision):
             state = e(row["status"])
             style = "ok" if state == "pass" else "bad"
             status += f'<span class="{style}">{state}</span>'
-            details += f"<h4>{e(p)}</h4><pre>" + e(json.dumps(row, indent=2)) + "</pre>"
+            details += f"<h4>{e(p)} · {state}</h4>"
+            if seconds := row.get("seconds"):
+                durations = " · ".join(
+                    f"{key} {seconds[key]:.1f}s" for key in ("buildkit", "native") if key in seconds
+                )
+                details += f"<p>{durations}</p>"
+            if row.get("files"):
+                details += f"<p>{row['files']:,} filesystem entries checked in <code>{e(', '.join(row['paths']))}</code></p>"
+            if row.get("sample"):
+                details += f"<p>{row.get('changes', len(row['sample']))} changes · <code>{e(', '.join(row['sample']))}</code></p>"
+            if row.get("error"):
+                details += "<pre>" + e(row["error"]) + "</pre>"
         sub = e(project["stack"] if project else next(iter(groups[name].values()))["suite"])
         return f'<details data-case="{e(name)}" data-pass="{int(passed(name))}"><summary><strong>{label}<small>{sub}</small></strong>{status}</summary><section>{details}</section></details>'
 
