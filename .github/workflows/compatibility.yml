@@ -98,6 +98,8 @@ jobs:
 
   report:
     needs: compare
+    outputs:
+      pages_bundle: ${{ steps.bundle.outputs.name }}
     if: always() && !cancelled()
     runs-on: ubuntu-24.04
     steps:
@@ -115,9 +117,15 @@ jobs:
           name: compatibility-report
           path: target/compat-report
           retention-days: 14
+      # A rerun can leave older Pages artifacts in this same workflow run.
+      # Pass the producer's attempt through to deployment-only retries too.
+      - id: bundle
+        if: always() && !cancelled()
+        run: echo "name=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
         if: always() && github.event_name == 'push' && vars.COMPAT_PAGES == 'true'
         with:
+          name: ${{ steps.bundle.outputs.name }}
           path: target/compat-report
 
   pages:
@@ -133,3 +141,5 @@ jobs:
     steps:
       - id: deploy
         uses: actions/deploy-pages@v4
+        with:
+          artifact_name: ${{ needs.report.outputs.pages_bundle }}
