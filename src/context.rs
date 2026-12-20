@@ -688,8 +688,23 @@ fn add_parents(
         "COPY destination reserved for OCI whiteouts"
     );
     for parent in path.ancestors().skip(1) {
-        if parent.as_os_str().is_empty() || items.contains_key(parent) || view.is_dir(parent) {
+        if parent.as_os_str().is_empty() || items.contains_key(parent) {
             break;
+        }
+        if view.is_dir(parent) {
+            // Each tar is unpacked separately for OverlayFS. An implicit
+            // parent would shadow the lower directory as root:root 0755.
+            let (uid, gid) = view.ids(parent).context("missing parent owner")?;
+            let (mode, mtime) = view.mode_time(parent).context("missing parent mode")?;
+            let attrs = view.attrs(parent);
+            if (uid, gid, mode) != (0, 0, 0o755) || attrs.is_some() {
+                let mut dir = Item::dir(parent.to_owned(), uid, gid);
+                dir.mode = mode;
+                dir.mtime = mtime;
+                dir.attrs = attrs.cloned().unwrap_or_default();
+                items.insert(parent.to_owned(), dir);
+            }
+            continue;
         }
         ensure!(
             spec.link || !view.exists(parent),
@@ -1212,7 +1227,9 @@ fn redundant(base: &Catalog, items: &[Item]) -> (Vec<bool>, Vec<usize>) {
             if node == Node::File {
                 candidates.push(i);
             } else {
-                skip[i] = true;
+                // Keep non-default parent metadata for overlay lowerdirs.
+                skip[i] = node != Node::Dir
+                    || ((info.uid, info.gid, info.mode) == (0, 0, 0o755) && item.attrs.is_empty());
             }
         }
     }

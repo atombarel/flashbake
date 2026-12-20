@@ -1,4 +1,7 @@
 FROM alpine:3.22 AS build
+RUN mkdir /owned && chown 100:101 /owned && chmod 1777 /owned
+COPY increment /owned/value
+RUN test "$(stat -c '%u:%g:%a' /owned)" = '100:101:1777' && touch /owned/another
 ARG N=40
 RUN --mount=type=bind,source=increment,target=/increment \
     --mount=type=cache,target=/cache \
