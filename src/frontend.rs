@@ -1306,6 +1306,7 @@ fn plan<'a, 'src: 'a>(
                 b.executor.prestart(store)?;
             }
             let mut stage = Stage::new(b.base(base, a, runs[i])?)?;
+            store.steps.base(&stage.image.layers);
             #[cfg(all(
                 target_os = "linux",
                 any(target_arch = "x86_64", target_arch = "aarch64")

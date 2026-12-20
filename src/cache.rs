@@ -28,12 +28,18 @@ type Options = BTreeMap<String, String>;
 #[derive(Clone, Default)]
 pub struct Steps {
     pub(crate) catalogs: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+    bases: Arc<Mutex<Vec<Descriptor>>>,
     imports: Arc<Mutex<Map>>,
     used: Arc<Mutex<Map>>,
 }
 impl Steps {
     pub fn used(&self, id: &str, layer: &Layer) {
         self.used.lock().unwrap().insert(id.into(), layer.clone());
+    }
+    /// Remember base layers used by any reachable stage so `mode=max`
+    /// registry cache exports can carry their path catalogs too.
+    pub fn base(&self, layers: &[Descriptor]) {
+        self.bases.lock().unwrap().extend(layers.iter().cloned());
     }
     pub fn lookup(&self, id: &str) -> Option<Layer> {
         self.imports.lock().unwrap().get(id).cloned()
@@ -313,15 +319,22 @@ impl Endpoint {
             });
             records.insert(id.clone(), Record::new(n, id, layer)?);
         }
-        // Path metadata lets the next solve resolve COPY over cached layers,
-        // including RUN output, without downloading or decompressing them.
+        // Path metadata lets the next solve resolve WORKDIR and COPY over
+        // cached layers, including RUN output and intermediate stage bases,
+        // without downloading or decompressing them.
+        let bases = if self.max {
+            store.steps.bases.lock().unwrap().clone()
+        } else {
+            Vec::new()
+        };
         if matches!(self.dest, Destination::Registry(_))
             && let Some(index) = export_catalog(
                 store,
                 images
                     .iter()
                     .flat_map(|image| &image.layers)
-                    .chain(layers.iter()),
+                    .chain(layers.iter())
+                    .chain(bases.iter()),
             )?
         {
             layers.push(index);

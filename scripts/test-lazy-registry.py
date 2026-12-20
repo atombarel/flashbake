@@ -166,6 +166,26 @@ flashbake build --push -t {tag3} --cache-from type=registry,ref={cache3} --cache
         assert not got, ("multi-stage app change downloaded layers", got, out)
         print("PASS multi-stage: cached COPY --from and new COPY download nothing")
 
+        # --- multi-stage to scratch: intermediate stage base catalog ----------
+        tag4, cache4 = prefix + "/scratch:v1", prefix + "/scratch:cache"
+        scratch_recipe = f"""mkdir ctx && echo r1 >ctx/src.txt
+cat >ctx/Dockerfile <<'EOF'
+FROM {base} AS build
+WORKDIR /src
+COPY src.txt .
+RUN head -c 2000000 /dev/urandom >/artifact
+FROM scratch
+COPY --from=build /artifact /artifact
+EOF
+flashbake build --push -t {tag4} --cache-from type=registry,ref={cache4} --cache-to type=registry,ref={cache4},mode=max ctx
+"""
+        job(scratch_recipe)
+        registry.downloads()
+        out = job(scratch_recipe, ["CACHED COPY src.txt", "CACHED RUN", "CACHED COPY /artifact"])
+        got = registry.downloads()
+        assert not got, ("multi-stage to scratch repeat downloaded layers", got, out)
+        print("PASS multi-stage to scratch: intermediate base catalog prevents downloads on repeat")
+
         # A local export of a lazy build still receives every layer.
         out = job(single("one", "r1").replace(
             "flashbake build --push", "flashbake build --push -o type=oci,dest=/tmp/out.tar") +
