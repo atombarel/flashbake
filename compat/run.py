@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -13,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from catalog import ROOT, cases, materialize
+from upstream import PROJECTS
 
 FIELDS = (
     "Cmd",
@@ -83,6 +85,40 @@ def command(args, log, timeout=60, env=None):
     return result.stdout.strip()
 
 
+def probe_http(tag, token, port, expected, log):
+    command(
+        [
+            "docker",
+            "run",
+            "-d",
+            "--name",
+            token,
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "-p",
+            f"127.0.0.1::{port}",
+            tag,
+        ],
+        log,
+    )
+    mapped = command(["docker", "port", token, str(port)], log).split(":")[-1]
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        conn = http.client.HTTPConnection("127.0.0.1", int(mapped), timeout=3)
+        try:
+            conn.request("GET", "/")
+            response = conn.getresponse()
+            if response.status == 200 and expected.encode() in response.read():
+                return
+        except (OSError, http.client.HTTPException):
+            pass
+        finally:
+            conn.close()
+        time.sleep(1)
+    command(["docker", "logs", "--tail", "60", token], log)
+    raise ValueError(f"HTTP probe failed: expected {expected!r}")
+
+
 def evaluate(engine, case, context, tmp, log, binary, target):
     token = uuid.uuid4().hex
     tag = "fb-compat:" + token
@@ -99,7 +135,7 @@ def evaluate(engine, case, context, tmp, log, binary, target):
                 target,
                 "--provenance=false",
                 "--no-cache",
-                "--network=none",
+                "--network=default" if case.suite == "projects" else "--network=none",
                 "--progress=plain",
                 "-t",
                 tag,
@@ -119,7 +155,10 @@ def evaluate(engine, case, context, tmp, log, binary, target):
         cleanup.insert(0, ["rm", "-fv", container])
         command(["docker", "export", "-o", str(archive), container], log, 180)
         files = manifest(archive, case.paths)
-        if case.expected:
+        if port := PROJECTS.get(case.name, {}).get("port"):
+            cleanup.insert(0, ["rm", "-fv", token])
+            probe_http(tag, token, port, case.expected, log)
+        elif case.expected:
             cleanup.insert(0, ["rm", "-fv", token])
             # Merge stderr for tools such as nginx -t.
             result = subprocess.run(
@@ -168,7 +207,12 @@ def run(case, opts):
     }
     with tempfile.TemporaryDirectory() as work, (opts.out / (case.name + ".log")).open("w") as log:
         tmp = Path(work)
-        context = materialize(case, tmp)
+        try:
+            context = materialize(case, tmp)
+        except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
+            log.write(str(error))
+            row.update(status="source-error", error=str(error))
+            return row
         log.write((context / "Dockerfile").read_text() + "\n")
         results = []
         for engine in ("buildkit", "native"):
@@ -196,11 +240,16 @@ def select(opts):
         for c in cases()
         if opts.suite in ("all", c.suite) and (not opts.case or c.name in opts.case)
     ]
+    if opts.suite == "all" and not opts.case:
+        selected = [c for c in selected if c.suite != "copy"]
     if opts.quick:
         selected = [
             c
             for c in selected
-            if c.suite != "copy" or int(hashlib.sha256(c.name.encode()).hexdigest(), 16) % 25 == 0
+            if (c.suite != "projects" or PROJECTS[c.name]["quick"])
+            and (
+                c.suite != "copy" or int(hashlib.sha256(c.name.encode()).hexdigest(), 16) % 25 == 0
+            )
         ]
     return selected[opts.shard :: opts.shards]
 

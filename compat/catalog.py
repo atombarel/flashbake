@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 
+from upstream import PROJECTS, prepare
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -19,6 +21,15 @@ class Case:
 
 
 def cases():
+    for name, project in PROJECTS.items():
+        yield Case(
+            name,
+            "projects",
+            expected=project["expected"],
+            args=tuple(project["args"]),
+            paths=tuple(project["paths"]),
+        )
+
     for name, output in [
         ("hello", "bonjour"),
         ("extended", "cached"),
@@ -122,6 +133,8 @@ CMD ["/probe"]""",
 
 
 def materialize(case, path):
+    if case.suite == "projects":
+        return prepare(case.name, path)
     if case.context:
         return ROOT / case.context
     (path / "input/sub").mkdir(parents=True)

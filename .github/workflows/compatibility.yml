@@ -47,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        group: ${{ fromJSON((github.event_name == 'pull_request' || inputs.quick) && '["core","web","services","scripts","managed","compiled","copy"]' || '["core","web","services","scripts","managed","compiled","copy0","copy1","copy2","copy3","copy4"]') }}
+        group: ${{ fromJSON((github.event_name == 'pull_request' || inputs.quick) && '["core","web","services","scripts","managed","compiled","project0","project1","project2","project3"]' || '["core","web","services","scripts","managed","compiled","project0","project1","project2","project3","project4","project5","project6","project7"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     steps:
@@ -82,8 +82,10 @@ jobs:
           FLASHBAKE_CACHE: ${{ runner.temp }}/flashbake
         run: |
           args=(--suite "$GROUP")
-          if [[ "$GROUP" == copy[0-4] ]]; then
-            args=(--suite copy --shards 5 --shard "${GROUP#copy}")
+          if [[ "$GROUP" == project* ]]; then
+            shards=8
+            if [[ "$PROFILE" == "--quick" ]]; then shards=4; fi
+            args=(--suite projects --shards "$shards" --shard "${GROUP#project}")
           fi
           python3 compat/run.py "${args[@]}" $PROFILE
       - uses: actions/upload-artifact@v4

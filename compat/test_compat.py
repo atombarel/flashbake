@@ -86,8 +86,9 @@ class CompatibilityTests(unittest.TestCase):
             rows = aggregate(*args)
             self.assertEqual(rows[1]["status"], "missing")
             page, summary = render(rows, "test")
-            self.assertIn("0 / 2", summary)
-            self.assertNotIn("<script>", page)
+            self.assertIn("0 / 1 checks", summary)
+            self.assertIn("&lt;script&gt;", page)
+            self.assertNotIn("<script>", page.split("<footer>")[0])
             path.write_text(path.read_text() * 2)
             with self.assertRaises(ValueError):
                 aggregate(*args)

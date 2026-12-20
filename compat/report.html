@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Flashbake · BuildKit compatibility</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:32px 5%;max-width:1120px;background:#f7f8f6;color:#192725;font:15px/1.5 system-ui,sans-serif}
+header,nav,article{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{border-bottom:1px solid #ccd6cf;padding-bottom:18px}header b{font-size:20px;letter-spacing:-.7px}a{color:#006651}
+h1{font-size:clamp(30px,5vw,54px);line-height:1.04;letter-spacing:-.05em;margin:42px 0 16px}
+p{max-width:76ch;color:#485852}article{background:#102e2a;color:#ecfff5;padding:24px;border-radius:12px;margin:26px 0}
+article b{display:block;font:600 clamp(24px,4vw,36px) ui-monospace,monospace;letter-spacing:-.07em;color:#95f1bc}
+article div{flex:1;min-width:120px}article small{color:#cae3da}
+input{padding:10px;border:1px solid #adc0b5;border-radius:6px;max-width:180px;font:inherit}
+.columns,summary{display:grid;grid-template-columns:1fr repeat({{ARCH}},minmax(76px,16%));gap:6px;align-items:center}
+.columns{padding:12px 10px;color:#51655b;font-size:12px}summary{cursor:pointer;padding:13px 10px;list-style:none}
+summary::-webkit-details-marker{display:none}summary:hover,details[open] summary{background:#edf4ee}
+details{border-top:1px solid #d5dfd9}section{padding:4px 16px;background:white}strong{overflow-wrap:anywhere}
+small{display:block;color:#596b63;font-weight:400}span{font-size:12px;font-weight:650;width:fit-content;padding:3px 9px;border-radius:6px;overflow-wrap:anywhere;max-width:100%}
+.ok{color:#076340;background:#d9f3e5}.bad{color:#8f2f17;background:#ffe5db}pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;padding-bottom:14px}
+h2{font-size:21px;letter-spacing:-.03em}footer{margin:40px 0}label{cursor:pointer}nav{margin:22px 0}
+@media(max-width:550px){body{padding:20px 12px}article{padding:16px}article div{min-width:95px}article small{font-size:11px}summary,.columns{padding:12px 3px}strong{font-size:14px}}
+</style>
+<header><b>Flashbake</b><a href="https://github.com/atombarel/flashbake/commit/{{COMMIT}}">{{REV}}</a></header>
+<h1>BuildKit compatibility</h1>
+<p>Native Flashbake and BuildKit 0.33.1 build the same sources. Each project must pass on every listed architecture. Expand a row for its source, recipe, runtime probe and comparison scope.</p>
+<article><div><b>{{PROJECTS}}</b><small>Projects passing</small></div><div><b>{{CHECKS}}</b><small>Fixture tests passing</small></div><div><b>{{ARCH}}</b><small>Architectures</small></div></article>
+<nav><input type=search aria-label="Filter results" placeholder="Find a project"><label><input type=checkbox> Failures only</label><a href="results.json">Results JSON</a></nav>
+<h2>Open-source projects</h2>{{APPS}}
+<h2>Focused tests and examples</h2>{{TESTS}}
+<footer><a href="https://github.com/atombarel/flashbake/blob/{{COMMIT}}/compat/README.md">Method and limitations</a> · <a href="https://github.com/atombarel/flashbake/actions/workflows/compatibility.yml">Actions logs</a></footer>
+<script>
+const search=document.querySelector('[type=search]'),failed=document.querySelector('[type=checkbox]');
+document.querySelector('nav').oninput=()=>document.querySelectorAll('details').forEach(row=>{
+row.hidden=(failed.checked&&row.dataset.pass==='1')||!(row.dataset.case+' '+row.querySelector('strong').textContent).toLowerCase().includes(search.value.trim().toLowerCase());
+});
+</script></html>

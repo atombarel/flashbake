@@ -27,53 +27,82 @@ def aggregate(folder, selected, platforms):
 
 
 def render(rows, revision):
-    suites = collections.defaultdict(collections.Counter)
-    problems = []
+    from upstream import PROJECTS
+
+    e = html.escape
+    platforms = sorted({r["platform"] for r in rows})
+    groups = collections.defaultdict(dict)
     for row in rows:
-        suites[row["platform"], row["suite"]][row["status"]] += 1
-        if row["status"] != "pass":
-            problems.append(row)
-    title = f"Flashbake · {len(rows) - len(problems)} / {len(rows)} passed · {revision[:10]}"
-    header = ["Platform", "Suite", "Passed", "Diff", "Native error", "BuildKit error", "Missing"]
-    values = [
-        [
-            p,
-            suite,
-            *[
-                str(counts[s])
-                for s in ("pass", "diff", "native-error", "buildkit-error", "missing")
-            ],
-        ]
-        for (p, suite), counts in sorted(suites.items())
-    ]
-    summary = [f"## {title}", "", " | ".join(header), " | ".join(["---"] * len(header))]
-    summary.extend(" | ".join(row) for row in values)
-    summary += ["", "COPY counts generated variants. See the report artifact for per-case results."]
-    summary.extend(f"- {r['platform']} · {r['name']} · {r['status']}" for r in problems[:20])
-
-    def table(tag, cells):
-        return "<tr>" + "".join(f"<{tag}>{html.escape(c)}</{tag}>" for c in cells) + "</tr>"
-
-    page = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Flashbake compatibility</title><style>
-body{font:16px/1.5 system-ui;max-width:980px;margin:4vw auto;padding:0 16px;color:#192838}
-table{width:100%;border-collapse:collapse;text-align:right}td,th{padding:8px;border-bottom:1px solid #ddd}
-td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}td:nth-child(3){color:#087356;font-weight:bold}
-div{overflow:auto}summary{cursor:pointer;padding:6px}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-.fail{color:#a53613}h1{font-size:clamp(20px,4vw,32px)}</style>"""
-    page += f"<h1>{html.escape(title)}</h1><p>BuildKit vs native · COPY counts generated variants. Each architecture counts separately.</p>"
-    page += (
-        "<div><table>"
-        + table("th", header)
-        + "".join(table("td", v) for v in values)
-        + "</table></div>"
+        groups[row["name"]][row["platform"]] = row
+    projects = sorted(
+        n for n, items in groups.items() if next(iter(items.values()))["suite"] == "projects"
     )
-    page += "<h2>Case details</h2><p>Failures first · Times include export, inspection and smoke tests.</p>"
-    for row in sorted(rows, key=lambda r: (r["status"] == "pass", r["name"])):
-        label = " · ".join(row[key] for key in ("status", "name", "platform"))
-        style = "" if row["status"] == "pass" else "fail"
-        page += f'<details><summary class="{style}">{html.escape(label)}</summary><pre>'
-        page += html.escape(json.dumps(row, indent=2)) + "</pre></details>"
+    checks = sorted(set(groups) - set(projects))
+
+    def passed(name):
+        return all(groups[name][p]["status"] == "pass" for p in platforms)
+
+    def score(names):
+        return f"{sum(map(passed, names))} / {len(names)}"
+
+    title = f"Flashbake · {score(projects)} projects · {score(checks)} checks · {revision[:10]}"
+    summary = [
+        f"## {title}",
+        "",
+        "Project | " + " | ".join(platforms),
+        "--- | " + " | ".join(["---"] * len(platforms)),
+    ]
+    for n in projects + [n for n in checks if not passed(n)]:
+        summary.append(n + " | " + " | ".join(groups[n][p]["status"] for p in platforms))
+    summary.append("\nA project passes only when every tested platform passes.")
+    base = "https://github.com/atombarel/flashbake"
+    page = (Path(__file__).parent / "report.html").read_text()
+
+    def entry(name):
+        project = PROJECTS.get(name)
+        label = e(name)
+        details = ""
+        if project:
+            url = f"https://github.com/{project['repo']}"
+            rev = project["ref"]
+            label = e(project["repo"].split("/")[-1])
+            source = f"{url}/tree/{rev}"
+            recipe = (
+                f"{url}/blob/{rev}/Dockerfile"
+                if project["original"]
+                else f"{base}/blob/{revision}/compat/projects/{name}.Dockerfile"
+            )
+            kind = "Upstream Dockerfile" if project["original"] else "Flashbake recipe"
+            details = f"""<p>{e(project["check"])}</p><p><a href="{source}">{e(project["repo"])} @ {e(rev[:10])}</a> · <a href="{recipe}">{kind}</a></p>"""
+        status = ""
+        for p in platforms:
+            row = groups[name][p]
+            state = e(row["status"])
+            style = "ok" if state == "pass" else "bad"
+            status += f'<span class="{style}">{state}</span>'
+            details += f"<h4>{e(p)}</h4><pre>" + e(json.dumps(row, indent=2)) + "</pre>"
+        sub = e(project["stack"] if project else next(iter(groups[name].values()))["suite"])
+        return f'<details data-case="{e(name)}" data-pass="{int(passed(name))}"><summary><strong>{label}<small>{sub}</small></strong>{status}</summary><section>{details}</section></details>'
+
+    def table(names):
+        header = (
+            "<div class=columns><b>Project / test</b>"
+            + "".join(f"<b>{e(p)}</b>" for p in platforms)
+            + "</div>"
+        )
+        return header + "".join(entry(n) for n in sorted(names, key=lambda n: (passed(n), n)))
+
+    data = {
+        "REV": e(revision[:10]),
+        "COMMIT": e(revision),
+        "PROJECTS": score(projects),
+        "CHECKS": score(checks),
+        "ARCH": str(len(platforms)),
+        "APPS": table(projects),
+        "TESTS": table(checks),
+    }
+    for k, v in data.items():
+        page = page.replace("{{" + k + "}}", v)
     return page, "\n".join(summary) + "\n"
 
 

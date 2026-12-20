@@ -1,0 +1,244 @@
+{
+  "petclinic": {
+    "repo": "spring-projects/spring-petclinic",
+    "ref": "0c88f916db87a2a54c3cfa235d635248d400808b",
+    "sha256": "a29466f4cb0622aa530051f65f2ec4e130636484f4c5d1f3cbfd0319963642e5",
+    "stack": "Java · Spring Boot · Maven",
+    "check": "Boot with H2 and serve the clinic home page",
+    "expected": "Welcome",
+    "paths": [
+      "/app"
+    ],
+    "args": [],
+    "port": 8080,
+    "original": false,
+    "quick": false
+  },
+  "ripgrep": {
+    "repo": "BurntSushi/ripgrep",
+    "ref": "14.1.1",
+    "sha256": "4dad02a2f9c8c3c8d89434e47337aa654cb0e2aa50e806589132f186bf5c2b66",
+    "stack": "Rust · Cargo workspace",
+    "check": "Search the Rust sources recursively",
+    "expected": "/corpus/main.rs",
+    "paths": [
+      "/usr/local/bin/rg",
+      "/corpus"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": false
+  },
+  "hugo": {
+    "repo": "gohugoio/hugo",
+    "ref": "v0.139.4",
+    "sha256": "8c89c968ace21086528a164cd9a1019809c0064f0ea2ef8a82b035c2d079d19b",
+    "stack": "Go · static site generator",
+    "check": "Generate a site and render its title",
+    "expected": "CI journal",
+    "paths": [
+      "/usr/bin/hugo"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": false
+  },
+  "redis": {
+    "repo": "redis/redis",
+    "ref": "7.4.2",
+    "sha256": "199ebc73ff858ae3ac122ebea7e483d5da0c1ee2f1de73b6404d4780036e9474",
+    "stack": "C · Make · Lua",
+    "check": "Start Redis on a Unix socket, SET and INCR a counter",
+    "expected": "42",
+    "paths": [
+      "/usr/local/bin"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": true
+  },
+  "vue-realworld": {
+    "repo": "gothinkster/vue-realworld-example-app",
+    "ref": "d461064469586211b0d9c87457e47093e8e6116e",
+    "sha256": "8ace5765c28f86dfa0d59a153d8fa518f65b35b4cb4f92ee352fb016e5951db9",
+    "stack": "Vue · Bun · Vite",
+    "check": "Bundle Conduit with its theme and serve it over HTTP",
+    "expected": "<title>Conduit</title>",
+    "paths": [
+      "/site"
+    ],
+    "args": [],
+    "port": 8080,
+    "original": false,
+    "quick": true,
+    "theme": {
+      "repo": "realworld-apps/realworld",
+      "ref": "4248dbe042138a357578c15a655a38c12abba353",
+      "sha256": "bf3720f14918e86b571284ed6f22e40af0145a7d5c80fd5f98e4b4fa7789cfd0"
+    }
+  },
+  "marked": {
+    "repo": "markedjs/marked",
+    "ref": "v15.0.6",
+    "sha256": "31fae27063099e204fff10de3eac4b71c2dace3d55bf04f13fe0a1151b7fe384",
+    "stack": "TypeScript · Rollup · npm",
+    "check": "Run unit tests and convert Markdown to HTML",
+    "expected": "<h1>Journal</h1>",
+    "paths": [
+      "/app"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": false
+  },
+  "whoami": {
+    "repo": "traefik/whoami",
+    "ref": "v1.11.0",
+    "sha256": "15b0604819d8024933c316f1dd407992d2692d0df03a73eb831de4033bdba37d",
+    "stack": "Go · Alpine · scratch",
+    "check": "Start the HTTP server and query its identity",
+    "expected": "Hostname:",
+    "paths": [
+      "/whoami",
+      "/usr/share/zoneinfo",
+      "/etc/ssl/certs"
+    ],
+    "args": [],
+    "port": 80,
+    "original": true,
+    "quick": false
+  },
+  "gojq": {
+    "repo": "itchyny/gojq",
+    "ref": "v0.12.16",
+    "sha256": "80365ef7dd7935296d42b98c79b51723a01d3c332501098485bebb4b9a89eb13",
+    "stack": "Go · Make · distroless",
+    "check": "Evaluate a JSON reduction",
+    "expected": "42",
+    "paths": [
+      "/gojq"
+    ],
+    "args": [
+      "-n",
+      "[17,20,5] | add"
+    ],
+    "port": 0,
+    "original": true,
+    "quick": true
+  },
+  "yq": {
+    "repo": "mikefarah/yq",
+    "ref": "v4.44.3",
+    "sha256": "ea950f5622480fc0ff3708c52589426a737cd4ec887a52922a74efa1be8f2fbf",
+    "stack": "Go · Alpine",
+    "check": "Run acceptance tests and evaluate a YAML expression",
+    "expected": "42",
+    "paths": [
+      "/usr/bin/yq",
+      "/workdir"
+    ],
+    "args": [
+      "-n",
+      "[17, 20, 5] | .[] as $i ireduce (0; . + $i)"
+    ],
+    "port": 0,
+    "original": true,
+    "quick": false
+  },
+  "fzf": {
+    "repo": "junegunn/fzf",
+    "ref": "v0.56.3",
+    "sha256": "fc7bf3fcfdc3c9562237d1e82196618201a39b3fd6bf3364149516b288f5a24a",
+    "stack": "Go · terminal UI",
+    "check": "Filter a list using fuzzy matching",
+    "expected": "cherry",
+    "paths": [
+      "/usr/bin/fzf"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": false
+  },
+  "django": {
+    "repo": "django/django",
+    "ref": "5.1.5",
+    "sha256": "7bb976050dc043ba49af187c4781810d4991d7c93e9650441db474c4f37489bb",
+    "stack": "Python · Django · SQLite",
+    "check": "Create a project, migrate its database and query a user",
+    "expected": "case",
+    "paths": [
+      "/opt"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": false
+  },
+  "fastapi": {
+    "repo": "fastapi/fastapi",
+    "ref": "0.115.8",
+    "sha256": "0324d60c654c7ad6930195233546b23c80c6899e51824a870ee4465f2ce3b023",
+    "stack": "Python · FastAPI · SQLModel",
+    "check": "Create, read and delete a hero through the API",
+    "expected": "crud verified",
+    "paths": [
+      "/opt"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": true
+  },
+  "flask": {
+    "repo": "pallets/flask",
+    "ref": "3.1.0",
+    "sha256": "2b362a35e92c72df6da86b4ca2fdc2bc86d667a79e8a1791dc5bda97f5cbb060",
+    "stack": "Python · Flaskr · SQLite",
+    "check": "Run the test suite, register, sign in and publish a post",
+    "expected": "published",
+    "paths": [
+      "/opt",
+      "/usr/local/lib/python3.12/site-packages"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": false
+  },
+  "lua": {
+    "repo": "lua/lua",
+    "ref": "v5.4.7",
+    "sha256": "5c39111b3fc4c1c9e56671008955a1730f54a15b95e1f1bd0752b868b929d8e3",
+    "stack": "C · Lua VM",
+    "check": "Build the interpreter and execute a sorting program",
+    "expected": "5,17,20",
+    "paths": [
+      "/usr/local/bin/lua"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": false
+  },
+  "zstd": {
+    "repo": "facebook/zstd",
+    "ref": "v1.5.7",
+    "sha256": "37d7284556b20954e56e1ca85b80226768902e2edabd3b649e9e72c0c9012ee3",
+    "stack": "C · Make",
+    "check": "Compress and restore the project README byte for byte",
+    "expected": "roundtrip",
+    "paths": [
+      "/usr/local/bin/zstd",
+      "/input"
+    ],
+    "args": [],
+    "port": 0,
+    "original": false,
+    "quick": false
+  }
+}
