@@ -79,6 +79,52 @@ pub fn adapter(text: &str) -> Result<Option<String>> {
     ))
 }
 
+// parse-dockerfile rejects the empty array used to clear an inherited
+// ENTRYPOINT. Only repair an actual parser error, never a lookalike inside
+// a COPY/RUN heredoc. Keep genuine [""] commands distinct from the resets.
+pub fn parse(
+    text: &mut String,
+) -> Result<(&str, parse_dockerfile::Dockerfile<'_>), parse_dockerfile::Error> {
+    fn reset_line(line: &str) -> bool {
+        line.trim_start()
+            .split_once(char::is_whitespace)
+            .is_some_and(|(key, args)| {
+                key.eq_ignore_ascii_case("ENTRYPOINT")
+                    && serde_json::from_str::<Vec<String>>(args).is_ok_and(|args| args.is_empty())
+            })
+    }
+    if !text.contains('[') || !text.lines().any(reset_line) {
+        return Ok((text, parse_dockerfile::parse(text)?));
+    }
+    let mut resets = Vec::new();
+    while let Some(error) = parse_dockerfile::parse(text).err() {
+        let offset: usize = text
+            .split_inclusive('\n')
+            .take(error.line().saturating_sub(1))
+            .map(str::len)
+            .sum();
+        let Some(line) = text[offset..].lines().next() else {
+            break;
+        };
+        if !reset_line(line) {
+            return Err(error);
+        }
+        let open = offset + line.find('[').unwrap();
+        resets.push(open);
+        text.insert_str(open + 1, r#""""#);
+    }
+    let mut dockerfile = parse_dockerfile::parse(text)?;
+    for op in &mut dockerfile.instructions {
+        if let Instruction::Entrypoint(entry) = op
+            && let Command::Exec(args) = &mut entry.arguments
+            && resets.contains(&args.span.start)
+        {
+            args.value.clear();
+        }
+    }
+    Ok((text, dockerfile))
+}
+
 // parse-dockerfile accepts one leading RUN heredoc. Additional redirections
 // must stay in the shell command, including ordering, quoting and tab stripping.
 // Wrap that entire command in one literal heredoc for the existing parser.

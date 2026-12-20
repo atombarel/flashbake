@@ -170,9 +170,8 @@ fn dispatch(mut args: Vec<String>) -> Result<()> {
                 .with_context(|| format!("reading {}", inputs.file.display()))?;
             let text = text.trim_start_matches('\u{feff}');
             let adapted = syntax::adapter(text)?;
-            let normalized = syntax::normalize(adapted.unwrap_or_else(|| text.to_owned()))?;
-            let text = normalized.as_str();
-            let dockerfile = match parse_dockerfile::parse(text) {
+            let mut normalized = syntax::normalize(adapted.unwrap_or_else(|| text.to_owned()))?;
+            let (text, dockerfile) = match syntax::parse(&mut normalized) {
                 Ok(f) => f,
                 Err(_) if engine == "auto" => {
                     return compat::build(raw, "Dockerfile syntax", input);

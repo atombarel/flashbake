@@ -2518,3 +2518,23 @@ fn ignored_hardlink_source_and_private_snapshot_cache() {
     let body: Value = serde_json::from_slice(&blob(&path, &index["manifests"][0])).unwrap();
     assert!(body["layers"].as_array().unwrap().is_empty());
 }
+
+#[test]
+fn empty_entrypoint_resets_inherited_command() {
+    let lab = Lab::new(
+        r#"FROM scratch AS base
+ENTRYPOINT ["/old"]
+CMD ["old"]
+FROM base
+COPY <<EOF /literal
+ENTRYPOINT []
+EOF
+  entrypoint [ ]
+CMD ["new"]
+"#,
+    );
+    lab.ok(&["build", "-t", "reset", "ctx"]);
+    let config = lab.inspect("reset");
+    assert_eq!(config["config"]["Entrypoint"], serde_json::json!([]));
+    assert_eq!(config["config"]["Cmd"], serde_json::json!(["new"]));
+}
