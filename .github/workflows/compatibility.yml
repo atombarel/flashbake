@@ -1,0 +1,127 @@
+name: Dockerfile compatibility
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      quick:
+        description: Run the smaller PR matrix
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compatibility-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROFILE: ${{ (github.event_name == 'pull_request' || inputs.quick) && '--quick' || '' }}
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s compat
+      - run: cargo build --locked --release --config profile.release.lto=false
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.runner }}
+          path: target/release/flashbake
+          retention-days: 1
+
+  compare:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        group: ${{ fromJSON((github.event_name == 'pull_request' || inputs.quick) && '["core","web","services","scripts","managed","compiled","copy"]' || '["core","web","services","scripts","managed","compiled","copy0","copy1","copy2","copy3","copy4"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: binary-${{ matrix.runner }}
+          path: target/release
+      - name: Prepare Linux worker
+        run: |
+          chmod +x target/release/flashbake
+          docker buildx version
+          docker buildx inspect --bootstrap
+          sudo apt-get update -qq
+          sudo apt-get install -y crun uidmap
+          if ! unshare --user --mount true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            unshare --user --mount true
+          fi
+      - name: Run both engines
+        env:
+          GROUP: ${{ matrix.group }}
+          FLASHBAKE_RUNTIME: crun
+          FLASHBAKE_CACHE: ${{ runner.temp }}/flashbake
+        run: |
+          args=(--suite "$GROUP")
+          if [[ "$GROUP" == copy[0-4] ]]; then
+            args=(--suite copy --shards 5 --shard "${GROUP#copy}")
+          fi
+          python3 compat/run.py "${args[@]}" $PROFILE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results-${{ matrix.runner }}-${{ matrix.group }}
+          path: target/compat/
+          retention-days: 5
+          if-no-files-found: error
+
+  report:
+    needs: compare
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: results-*
+          path: results
+      - run: python3 compat/report.py results --platform linux/amd64 --platform linux/arm64 $PROFILE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: compatibility-report
+          path: target/compat-report
+          retention-days: 14
+      - uses: actions/upload-pages-artifact@v3
+        if: always() && github.event_name == 'push' && vars.COMPAT_PAGES == 'true'
+        with:
+          path: target/compat-report
+
+  pages:
+    needs: report
+    if: always() && !cancelled() && github.event_name == 'push' && vars.COMPAT_PAGES == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

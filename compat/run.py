@@ -1,0 +1,245 @@
+"""Run native Flashbake and Docker BuildKit against the same context."""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import subprocess
+import tarfile
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+from catalog import ROOT, cases, materialize
+
+FIELDS = (
+    "Cmd",
+    "Entrypoint",
+    "WorkingDir",
+    "User",
+    "Env",
+    "Labels",
+    "ExposedPorts",
+    "Volumes",
+    "Healthcheck",
+    "StopSignal",
+    "Shell",
+    "OnBuild",
+)
+
+
+def metadata(image):
+    config = image["Config"]
+    if image.get("Architecture") == "arm64" and image.get("Variant") == "v8":
+        image = dict(image, Variant=None)
+    return {
+        **{key: image.get(key) for key in ("Architecture", "Os", "Variant")},
+        **{key: config.get(key) for key in FIELDS},
+    }
+
+
+def manifest(archive, paths):
+    entries = {}
+    with tarfile.open(archive, "r|") as stream:
+        for member in stream:
+            name = "/" + member.name.removeprefix("./").rstrip("/")
+            if paths and not any(name == p or name.startswith(p + "/") for p in paths):
+                continue
+            digest = None
+            if member.isfile():
+                with stream.extractfile(member) as f:
+                    digest = hashlib.file_digest(f, "sha256").hexdigest()
+            entries[name] = (
+                member.type.decode(),
+                member.uid,
+                member.gid,
+                member.mode,
+                member.linkname,
+                digest,
+            )
+    if not entries:
+        raise ValueError(f"empty filesystem selection: {paths}")
+    return entries
+
+
+def differences(left, right):
+    return {
+        k: [left.get(k), right.get(k)]
+        for k in sorted(left.keys() | right.keys())
+        if left.get(k) != right.get(k)
+    }
+
+
+def command(args, log, timeout=60, env=None):
+    log.write("$ " + " ".join(args) + "\n")
+    log.flush()
+    result = subprocess.run(
+        args, check=False, stdout=subprocess.PIPE, stderr=log, env=env, timeout=timeout, text=True
+    )
+    log.write(result.stdout)
+    result.check_returncode()
+    return result.stdout.strip()
+
+
+def evaluate(engine, case, context, tmp, log, binary, target):
+    token = uuid.uuid4().hex
+    tag = "fb-compat:" + token
+    env = dict(os.environ, FLASHBAKE_ENGINE="native")
+    build = [binary, "build"] if engine == "native" else ["docker", "buildx", "build"]
+    archive = tmp / "root.tar"
+    cleanup = [["image", "rm", tag]]
+    try:
+        command(
+            build
+            + [
+                "--load",
+                "--platform",
+                target,
+                "--provenance=false",
+                "--no-cache",
+                "--network=none",
+                "--progress=plain",
+                "-t",
+                tag,
+                str(context),
+            ],
+            log,
+            600,
+            env,
+        )
+        info = json.loads(command(["docker", "image", "inspect", tag], log))[0]
+        built = f"{info.get('Os')}/{info.get('Architecture')}"
+        if built != target:
+            raise ValueError(f"expected platform {target}, got {built}")
+        container = command(
+            ["docker", "create", "--network=none", "--entrypoint", "/unused", tag], log
+        )
+        cleanup.insert(0, ["rm", "-fv", container])
+        command(["docker", "export", "-o", str(archive), container], log, 180)
+        files = manifest(archive, case.paths)
+        if case.expected:
+            cleanup.insert(0, ["rm", "-fv", token])
+            # Merge stderr for tools such as nginx -t.
+            result = subprocess.run(
+                [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--name",
+                    token,
+                    "--network=none",
+                    "--cap-drop=ALL",
+                    "--security-opt=no-new-privileges",
+                    tag,
+                    *case.args,
+                ],
+                check=False,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                timeout=45,
+                text=True,
+            )
+            log.write(result.stdout)
+            if result.returncode or case.expected not in result.stdout:
+                raise ValueError(f"runtime exit {result.returncode}, expected {case.expected!r}")
+        return metadata(info), files
+    finally:
+        archive.unlink(missing_ok=True)
+        for args in cleanup:
+            subprocess.run(
+                ["docker", *args],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=45,
+            )
+
+
+def run(case, opts):
+    row = {
+        "name": case.name,
+        "suite": case.suite,
+        "platform": opts.platform,
+        "paths": case.paths or ["/"],
+        "runtime": bool(case.expected),
+        "seconds": {},
+    }
+    with tempfile.TemporaryDirectory() as work, (opts.out / (case.name + ".log")).open("w") as log:
+        tmp = Path(work)
+        context = materialize(case, tmp)
+        log.write((context / "Dockerfile").read_text() + "\n")
+        results = []
+        for engine in ("buildkit", "native"):
+            start = time.monotonic()
+            try:
+                results.append(evaluate(engine, case, context, tmp, log, opts.bin, opts.platform))
+            except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
+                log.write(str(error) + "\n")
+                row.update(status=engine + "-error", error=str(error))
+                return row
+            finally:
+                row["seconds"][engine] = round(time.monotonic() - start, 2)
+        (ref, files), (actual, native_files) = results
+        diff = {**differences(ref, actual), **differences(files, native_files)}
+        row.update(status="diff" if diff else "pass", files=len(files), changes=len(diff))
+        if diff:
+            log.write(json.dumps(diff, indent=2))
+            row["sample"] = list(diff)[:10]
+    return row
+
+
+def select(opts):
+    selected = [
+        c
+        for c in cases()
+        if opts.suite in ("all", c.suite) and (not opts.case or c.name in opts.case)
+    ]
+    if opts.quick:
+        selected = [
+            c
+            for c in selected
+            if c.suite != "copy" or int(hashlib.sha256(c.name.encode()).hexdigest(), 16) % 25 == 0
+        ]
+    return selected[opts.shard :: opts.shards]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", default="all")
+    parser.add_argument("--case", action="append")
+    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--list", action="store_true")
+    parser.add_argument("--shard", type=int, default=0)
+    parser.add_argument("--shards", type=int, default=1)
+    parser.add_argument("--bin", default=str(ROOT / "target/release/flashbake"))
+    arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "amd64"
+    parser.add_argument("--platform", default="linux/" + arch)
+    parser.add_argument("--out", type=Path, default=ROOT / "target/compat")
+    opts = parser.parse_args()
+    if not 0 <= opts.shard < opts.shards:
+        parser.error("invalid shard")
+    selected = select(opts)
+    if not selected or (opts.case and set(opts.case) != {c.name for c in selected}):
+        parser.error("unknown case or empty selection")
+    if opts.list:
+        for case in selected:
+            print(case.name)
+        return
+    opts.out.mkdir(exist_ok=True, parents=True)
+    failed = False
+    with (opts.out / "results.jsonl").open("w") as report:
+        for case in selected:
+            row = run(case, opts)
+            print(json.dumps(row), file=report, flush=True)
+            print(case.name, row["status"], row.get("sample", row.get("error", "")), flush=True)
+            if row["status"] == "pass":
+                (opts.out / (case.name + ".log")).unlink()
+            else:
+                failed = True
+    raise SystemExit(int(failed))
+
+
+if __name__ == "__main__":
+    main()

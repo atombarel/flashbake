@@ -1,0 +1,93 @@
+import io
+import json
+import tarfile
+import tempfile
+import unittest
+from argparse import Namespace
+from pathlib import Path
+
+from catalog import Case, cases, materialize
+from report import aggregate, render
+from run import differences, manifest, metadata, select
+
+
+class CompatibilityTests(unittest.TestCase):
+    def test_catalog(self):
+        names = set()
+        recipes = set()
+        for case in cases():
+            self.assertNotIn(case.name, names)
+            names.add(case.name)
+            if case.context:
+                self.assertTrue((materialize(case, None) / "Dockerfile").exists())
+            elif case.suite == "copy":
+                self.assertNotIn(case.dockerfile, recipes)
+                recipes.add(case.dockerfile)
+        self.assertEqual(len(recipes), 500)
+
+    def test_shards(self):
+        names = [c.name for c in cases() if c.suite == "copy"]
+        distributed = [
+            c.name
+            for i in range(5)
+            for c in select(Namespace(suite="copy", quick=False, case=None, shard=i, shards=5))
+        ]
+        self.assertCountEqual(distributed, names)
+        quick = select(Namespace(suite="copy", quick=True, case=None, shard=0, shards=1))
+        self.assertEqual(
+            {c.name.split("-")[1] for c in quick}, {"file", "stage", "link", "glob", "tree"}
+        )
+
+    def test_arm_variant(self):
+        image = {"Config": {}, "Architecture": "arm64"}
+        self.assertEqual(metadata(image), metadata(dict(image, Variant="v8")))
+        self.assertNotEqual(metadata(image), metadata(dict(image, Variant="v9")))
+
+    def test_manifest(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "root.tar"
+
+            def snapshot(data=b"a", uid=1, mode=0o644, mtime=1, link="file"):
+                with tarfile.open(path, "w") as tar:
+                    f = tarfile.TarInfo("app/file")
+                    f.size, f.uid, f.mode, f.mtime = len(data), uid, mode, mtime
+                    tar.addfile(f, io.BytesIO(data))
+                    sym = tarfile.TarInfo("app/link")
+                    sym.type, sym.linkname = tarfile.SYMTYPE, link
+                    tar.addfile(sym)
+                    tar.addfile(tarfile.TarInfo("apple/file"))
+                return manifest(path, ("/app",))
+
+            ref = snapshot()
+            self.assertEqual(set(ref), {"/app/file", "/app/link"})
+            self.assertEqual(ref, snapshot(mtime=2))
+            for variant in (
+                snapshot(data=b"b"),
+                snapshot(uid=0),
+                snapshot(mode=0o600),
+                snapshot(link="elsewhere"),
+            ):
+                self.assertEqual(len(differences(ref, variant)), 1)
+            with self.assertRaises(ValueError):
+                manifest(path, ("/missing",))
+
+    def test_incomplete_report_and_escaping(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "results.jsonl"
+            row = {
+                "name": "example",
+                "suite": "core",
+                "platform": "linux/amd64",
+                "status": "diff",
+                "sample": ["<script>"],
+            }
+            path.write_text(json.dumps(row) + "\n")
+            args = Path(work), [Case("example", "core")], ["linux/amd64", "linux/arm64"]
+            rows = aggregate(*args)
+            self.assertEqual(rows[1]["status"], "missing")
+            page, summary = render(rows, "test")
+            self.assertIn("0 / 2", summary)
+            self.assertNotIn("<script>", page)
+            path.write_text(path.read_text() * 2)
+            with self.assertRaises(ValueError):
+                aggregate(*args)
