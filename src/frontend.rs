@@ -1139,6 +1139,10 @@ fn plan<'a, 'src: 'a>(
             escape,
         )?;
     }
+    ensure!(
+        platform.os != "windows" || (!opts.single_snapshot && opts.ignore_path.is_empty()),
+        "native snapshot options require Linux images"
+    );
     let export_level = opts.exports()?[0].gzip_level;
     let stages: Vec<_> = dockerfile.stages().collect();
     ensure!(!stages.is_empty(), "Dockerfile requires a FROM instruction");
@@ -1522,6 +1526,15 @@ fn plan<'a, 'src: 'a>(
             .take()
             .context("target was not built")?
             .image;
+        if opts.single_snapshot || !opts.ignore_path.is_empty() {
+            crate::rootfs::snapshots::project(
+                store,
+                &mut image,
+                opts.single_snapshot,
+                &opts.ignore_path,
+                export_level,
+            )?;
+        }
         if crate::attest::Options::parse(opts)?.provenance.is_some() {
             image.evidence.recipe = crate::store::hash(text);
             image.evidence.build_platform = Some(host);

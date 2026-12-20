@@ -158,6 +158,13 @@ fn tags(args: &[String]) -> Result<Vec<String>> {
 
 pub fn build(args: &[String], reason: &str, stdin: Option<&Path>) -> Result<()> {
     ensure!(
+        !args.iter().any(|arg| matches!(
+            arg.split('=').next(),
+            Some("--single-snapshot" | "--ignore-path")
+        )),
+        "--single-snapshot and --ignore-path require the native engine ({reason})"
+    );
+    ensure!(
         !crate::runtime::use_pod(),
         "{reason} is unsupported in pod mode"
     );

@@ -195,6 +195,9 @@ pub struct Store {
     pub root: PathBuf,
     _lease: std::sync::Arc<File>,
     pub steps: crate::cache::Steps,
+    pub snapshot_scope: Option<String>,
+    /// Unfiltered execution layers may contain ignored files. Keep them local.
+    pub private_steps: bool,
     /// Registry push can retain references to remote layers in local tags.
     pub registry_push: bool,
     /// Keep registry-backed base layers and bound cache records remote until a
@@ -264,6 +267,8 @@ impl Store {
         Ok(Self {
             root: root.canonicalize()?,
             _lease: std::sync::Arc::new(lease),
+            snapshot_scope: None,
+            private_steps: false,
             registry_push: false,
             lazy_push: false,
             origins: Default::default(),
@@ -561,24 +566,40 @@ impl Store {
             || fs::read_dir(self.root.join("steps")).is_ok_and(|mut d| d.next().is_some())
     }
 
+    fn scoped_step<'a>(&self, id: &'a str) -> Result<std::borrow::Cow<'a, str>> {
+        match &self.snapshot_scope {
+            Some(scope) => Ok(key((scope, id))?.into()),
+            None => Ok(id.into()),
+        }
+    }
+
     pub fn cached_step(&self, id: &str) -> Result<Option<Layer>> {
+        let scoped = self.scoped_step(id)?;
+        let id = scoped.as_ref();
         let p = self.root.join("steps").join(id);
         if let Ok(bytes) = fs::read(p)
             && let Ok(layer) = serde_json::from_slice::<Layer>(&bytes)
             && self.has(&layer.blob)?
             && hex_digest(&layer.diff_id).is_ok()
         {
-            self.steps.used(id, &layer);
+            if !self.private_steps {
+                self.steps.used(id, &layer);
+            }
             return Ok(Some(layer));
         }
         if let Some(layer) = self.steps.lookup(id) {
-            self.remember(id, &layer)?;
+            self.record_step(id, &layer)?;
             return Ok(Some(layer));
         }
         Ok(None)
     }
     pub fn remember(&self, id: &str, layer: &Layer) -> Result<()> {
-        self.steps.used(id, layer);
+        self.record_step(&self.scoped_step(id)?, layer)
+    }
+    fn record_step(&self, id: &str, layer: &Layer) -> Result<()> {
+        if !self.private_steps {
+            self.steps.used(id, layer);
+        }
         atomic(
             &self.root.join("steps").join(id),
             &serde_json::to_vec(layer)?,

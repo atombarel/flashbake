@@ -154,6 +154,16 @@ fn dispatch(mut args: Vec<String>) -> Result<()> {
             };
             let raw = &args[2..];
             let mut store = Store::open()?;
+            if opts.single_snapshot || !opts.ignore_path.is_empty() {
+                opts.ignore_path.sort();
+                opts.ignore_path.dedup();
+                store.snapshot_scope = Some(store::key((
+                    "snapshot-v1",
+                    opts.single_snapshot,
+                    &opts.ignore_path,
+                ))?);
+                store.private_steps = !opts.ignore_path.is_empty();
+            }
             let inputs = sources::Inputs::prepare(&store, &mut opts)?;
             let input = inputs.stdin();
             let text = fs::read_to_string(&inputs.file)

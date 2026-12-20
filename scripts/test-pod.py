@@ -44,6 +44,29 @@ def changes(path, count):
 
 with tempfile.TemporaryDirectory() as output:
     archive = Path(output) / "image.tar"
+    # The ignored file remains available to the next RUN. Neither its bytes
+    # nor a whiteout for a transient file should reach the combined layer.
+    logs = job("""
+        mkdir /flashbake/ctx
+        cd /flashbake/ctx
+        cp /flashbake/bin/busybox sh
+        echo base >old
+        printf 'FROM scratch\\nCOPY sh /bin/sh\\nCOPY old /old\\n' >Dockerfile
+        flashbake build -t localbase .
+        cat >Dockerfile <<'DF'
+FROM localbase
+RUN echo hidden >/ignored && echo gone >/transient
+RUN test -s /ignored && /flashbake/bin/rm /old /transient && echo kept >/visible
+DF
+        for pass in 1 2; do
+            flashbake build --single-snapshot --ignore-path=/ignored -o type=oci,dest=/exports/image.tar .
+        done
+    """, output)
+    assert logs.count("CACHED RUN") == 2
+    _, _, combined = changes(archive, 4)
+    assert {".wh.old", "visible"} <= combined.keys()
+    assert not {"ignored", ".wh.ignored", "transient", ".wh.transient"} & combined.keys()
+
     job("""
         id
         test ! -S /var/run/docker.sock

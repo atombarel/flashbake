@@ -166,6 +166,12 @@ pub struct Build {
     /// Target OS and architecture with optional variant. Repeat or separate with commas.
     #[arg(long, value_name = "PLATFORM", help_heading = "Build inputs")]
     pub platform: Vec<String>,
+    /// Combine all new filesystem layers into one native image layer.
+    #[arg(long, help_heading = "Images and outputs")]
+    pub single_snapshot: bool,
+    /// Omit changes under an absolute image path. Repeat for multiple paths.
+    #[arg(long, value_name = "PATH", value_parser = snapshot_path, help_heading = "Images and outputs")]
+    pub ignore_path: Vec<PathBuf>,
     /// Build this stage instead of the final stage.
     #[arg(long, value_name = "STAGE", help_heading = "Build inputs")]
     pub target: Option<String>,
@@ -378,6 +384,20 @@ pub struct Build {
     pub quiet: bool,
 }
 pub(crate) const DEFAULT_GZIP_LEVEL: u8 = 2;
+
+fn snapshot_path(raw: &str) -> Result<PathBuf> {
+    let path = std::path::Path::new(raw);
+    ensure!(
+        path.is_absolute(),
+        "--ignore-path requires an absolute image path"
+    );
+    let relative = crate::rootfs::clean(path)?;
+    ensure!(
+        !relative.as_os_str().is_empty(),
+        "--ignore-path cannot exclude /"
+    );
+    Ok(relative)
+}
 
 impl Build {
     pub fn args(&self) -> Vars {

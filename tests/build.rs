@@ -2398,3 +2398,122 @@ fn copy_cache_entries_never_cross_parent_layers() {
     let big = rootfs.iter().find(|e| e.0 == "a/big").unwrap();
     assert_eq!(big.6.len(), 300_000);
 }
+
+#[test]
+fn native_snapshot_projection_and_cache_scope() {
+    let lab = Lab::new("FROM scratch\nCOPY first /base\n");
+    lab.write("ctx/first", "first");
+    lab.write("ctx/second", "second");
+    lab.ok(&["build", "-t", "parent", "ctx"]);
+    let parent = lab.inspect("parent");
+    lab.write(
+        "ctx/Dockerfile",
+        "FROM parent AS previous
+COPY first /data
+COPY first /private/file
+FROM previous
+COPY second /data
+COPY second /private2/file
+COPY second /base
+ENV RESULT=ok
+",
+    );
+    let build = |name: &str, flags: &[&str]| {
+        let dest = format!("type=local,dest={name}");
+        let mut args = vec!["build", "-t", name, "-o", "type=image", "-o", &dest];
+        args.extend_from_slice(flags);
+        args.push("ctx");
+        lab.ok(&args)
+    };
+    build("normal", &[]);
+    let flags = [
+        "--single-snapshot",
+        "--ignore-path=/private/",
+        "--ignore-path",
+        "/base",
+    ];
+    let first = build("combined", &flags);
+    let warm = build(
+        "warm",
+        &[
+            "--ignore-path=/base",
+            "--ignore-path=/private",
+            "--single-snapshot",
+        ],
+    );
+    assert!(!String::from_utf8_lossy(&first.stderr).contains("CACHED"));
+    assert!(String::from_utf8_lossy(&warm.stderr).contains("CACHED"));
+    let config = lab.inspect("combined");
+    assert_eq!(config, lab.inspect("warm"));
+    assert_eq!(
+        config["rootfs"]["diff_ids"][0],
+        parent["rootfs"]["diff_ids"][0]
+    );
+    assert_eq!(config["rootfs"]["diff_ids"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        config["history"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["empty_layer"] != true)
+            .count(),
+        2
+    );
+    assert_eq!(
+        fs::read_to_string(lab.path("combined/base")).unwrap(),
+        "first"
+    );
+    assert_eq!(
+        fs::read_to_string(lab.path("combined/data")).unwrap(),
+        "second"
+    );
+    assert_eq!(
+        fs::read_to_string(lab.path("combined/private2/file")).unwrap(),
+        "second"
+    );
+    assert!(!lab.path("combined/private").exists());
+    build("filtered", &["--ignore-path=/private"]);
+    assert_eq!(
+        lab.inspect("filtered")["rootfs"]["diff_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        6
+    );
+    assert!(!lab.path("filtered/private").exists());
+    assert_eq!(
+        fs::read_to_string(lab.path("filtered/base")).unwrap(),
+        "second"
+    );
+    build("again", &[]);
+    assert_eq!(lab.inspect("normal"), lab.inspect("again"));
+    assert!(lab.path("again/private/file").exists());
+    for path in ["/", "relative", "/a/../b"] {
+        lab.fails(&["build", "--ignore-path", path, "ctx"]);
+    }
+}
+
+#[test]
+fn ignored_hardlink_source_and_private_snapshot_cache() {
+    let lab = Lab::new("FROM scratch\nCOPY files/ /\n");
+    lab.write("ctx/files/a", "shared");
+    fs::hard_link(lab.path("ctx/files/a"), lab.path("ctx/files/b")).unwrap();
+    lab.write("ctx/files/private", "sensitive");
+    lab.ok(&[
+        "build",
+        "--ignore-path=/a",
+        "--ignore-path=/private",
+        "--single-snapshot",
+        "--cache-to=type=local,dest=max,mode=max",
+        "-o",
+        "type=local,dest=out",
+        "ctx",
+    ]);
+    assert!(!lab.path("out/a").exists());
+    assert!(!lab.path("out/private").exists());
+    assert_eq!(fs::read_to_string(lab.path("out/b")).unwrap(), "shared");
+    let path = lab.path("max");
+    let index: Value = serde_json::from_slice(&fs::read(path.join("index.json")).unwrap()).unwrap();
+    let body: Value = serde_json::from_slice(&blob(&path, &index["manifests"][0])).unwrap();
+    assert!(body["layers"].as_array().unwrap().is_empty());
+}
