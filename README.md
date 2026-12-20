@@ -154,7 +154,7 @@ When Flashbake meets syntax it does not support and BuildKit is installed, it ha
 
 ## Documentation
 
-The benchmarks are in English and French. The three guides exist in French only for now.
+[CI image releases](docs/ci-image.md) · [Cloud authentication](docs/cloud-auth.md) · [Kaniko CLI migration](docs/kaniko.md) · [Snapshots and path exclusions](docs/snapshots.md)
 
 - [Benchmarks](benchmarks/README.md): every result, the method, raw data, reproduction scripts
 - [Practical guide](docs/guide.fr.md): installation, Docker shim, CI image, compression, memory settings, tests

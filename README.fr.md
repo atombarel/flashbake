@@ -154,7 +154,7 @@ Quand Flashbake rencontre une syntaxe qu’il ne prend pas en charge et que Buil
 
 ## Documentation
 
-Les benchmarks existent en français et en anglais. Les trois guides n’existent qu’en français pour l’instant.
+[Image CI versionnée](docs/ci-image.md) · [Authentification cloud](docs/cloud-auth.md) · [Migration depuis Kaniko](docs/kaniko.md) · [Snapshots et exclusions](docs/snapshots.md)
 
 - [Benchmarks](benchmarks/README.fr.md) : tous les résultats, la méthode, les données brutes, les scripts de reproduction
 - [Guide pratique](docs/guide.fr.md) : installation, lien `docker`, image CI, compression, réglages mémoire, tests
