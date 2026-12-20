@@ -65,8 +65,11 @@ pub fn restore(path: &Path, attrs: &Attributes, overlay: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn emit(tar: &mut tar::Builder<&mut dyn std::io::Write>, attrs: &Attributes) -> Result<()> {
-    let mut fields = Vec::new();
+pub fn emit<W: std::io::Write>(tar: &mut tar::Builder<W>, attrs: &Attributes) -> Result<()> {
+    if attrs.is_empty() {
+        return Ok(());
+    }
+    let mut fields = Vec::with_capacity(attrs.len());
     for (name, value) in attrs {
         ensure!(
             !name.contains(['=', '\n', '\0']),
@@ -90,7 +93,7 @@ pub fn device_numbers(n: u64) -> (u32, u32) {
     ((n >> 24) as u32, (n & 0x00ff_ffff) as u32)
 }
 
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Device {
     pub block: bool,
     pub major: u32,

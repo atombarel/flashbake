@@ -1984,3 +1984,224 @@ COPY file /x
     lab.ok(&["build", "-t", "exposed", "ctx"]);
     assert!(lab.inspect("exposed")["config"]["ExposedPorts"]["445/tcp"].is_object());
 }
+
+#[test]
+fn no_cache_copy_seeds_normal_cache_and_records_accounts() {
+    let lab =
+        Lab::new("FROM scratch\nCOPY accounts/ /etc/\nCOPY --chown=app:team data /app/data\n");
+    lab.write(
+        "ctx/accounts/passwd",
+        "app:x:123:456:app:/home/app:/bin/sh\n",
+    );
+    lab.write("ctx/accounts/group", "team:x:321:app\n");
+    lab.write("ctx/data", "content");
+    symlink("passwd", lab.path("ctx/accounts/link")).unwrap();
+    let first = lab.ok(&["build", "--no-cache", "-t", "demo", "ctx"]);
+    assert_eq!(
+        String::from_utf8_lossy(&first.stderr)
+            .matches("BUILT COPY")
+            .count(),
+        2
+    );
+    let indexes = fs::read_dir(lab.path("store/v2/indexes")).unwrap();
+    assert_eq!(indexes.count(), 2);
+    let hit = lab.ok(&[
+        "build",
+        "-t",
+        "demo",
+        "-o",
+        "type=oci,dest=image.tar",
+        "ctx",
+    ]);
+    assert_eq!(
+        String::from_utf8_lossy(&hit.stderr)
+            .matches("CACHED COPY")
+            .count(),
+        2
+    );
+    let root = tempdir().unwrap();
+    tar::Archive::new(fs::File::open(lab.path("image.tar")).unwrap())
+        .unpack(root.path())
+        .unwrap();
+    let index: Value =
+        serde_json::from_slice(&fs::read(root.path().join("index.json")).unwrap()).unwrap();
+    let manifest: Value =
+        serde_json::from_slice(&blob(root.path(), &index["manifests"][0])).unwrap();
+    let data = blob(root.path(), &manifest["layers"][1]);
+    let mut layer = tar::Archive::new(GzDecoder::new(&data[..]));
+    for entry in layer.entries().unwrap() {
+        let entry = entry.unwrap();
+        assert_eq!(entry.header().uid().unwrap(), 123);
+        assert_eq!(entry.header().gid().unwrap(), 321);
+    }
+}
+
+#[test]
+fn stat_cache_invalidates_same_size_edits_and_is_optional() {
+    let lab = Lab::new("FROM scratch\nCOPY data /data");
+    lab.write("ctx/data", "first");
+    let build = |skip: bool| {
+        let mut cmd = lab.command();
+        cmd.env("FLASHBAKE_STAT_CACHE", "1").args(["build", "-q"]);
+        if skip {
+            cmd.arg("--no-cache");
+        }
+        let out = cmd.arg("ctx").output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    let first = build(false);
+    assert_eq!(first, build(false));
+    let path = lab.path("ctx/data");
+    let modified = path.metadata().unwrap().modified().unwrap();
+    lab.write("ctx/data", "other");
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let changed = build(false);
+    assert_ne!(first, changed);
+    assert_eq!(changed, build(true));
+    assert_eq!(changed, lab.ok(&["build", "-q", "ctx"]).stdout);
+    let sidecar = fs::read_dir(lab.path("store/v2/context"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::write(sidecar, b"damaged").unwrap();
+    assert_eq!(changed, build(false));
+}
+
+#[test]
+fn nested_ignore_rules_keep_late_reinclusions_and_merge_local_output() {
+    let lab = Lab::new("FROM scratch\nCOPY . /");
+    lab.write(
+        "ctx/.dockerignore",
+        "subtree\n!subtree/deep/keep\nsubtree/deep/keep/private\n*.tmp\n!final.tmp\n",
+    );
+    lab.write("ctx/subtree/deep/keep/public", "ok");
+    lab.write("ctx/subtree/deep/keep/private/x", "hidden");
+    lab.write("ctx/subtree/other", "hidden");
+    lab.write("ctx/final.tmp", "yes");
+    lab.write("ctx/other.tmp", "hidden");
+    lab.write("out/unrelated", "old");
+    lab.ok(&["build", "-o", "out", "ctx"]);
+    for missing in [
+        "out/subtree/deep/keep/private",
+        "out/subtree/other",
+        "out/other.tmp",
+    ] {
+        assert!(!lab.path(missing).exists(), "{missing}");
+    }
+    for (name, value) in [
+        ("out/subtree/deep/keep/public", "ok"),
+        ("out/final.tmp", "yes"),
+        ("out/unrelated", "old"),
+    ] {
+        assert_eq!(fs::read_to_string(lab.path(name)).unwrap(), value);
+    }
+}
+
+#[test]
+fn parallel_gzip_is_reproducible_and_decodes_as_one_member() {
+    let lab = Lab::new("FROM scratch\nCOPY data /file");
+    let payload: Vec<u8> = (0..2_100_001u32)
+        .map(|i| (i.wrapping_mul(1234567) >> 12) as u8)
+        .collect();
+    fs::write(lab.path("ctx/data"), &payload).unwrap();
+    for level in [0, 2, 9] {
+        let build = || {
+            lab.ok(&[
+                "build",
+                "--no-cache",
+                "-o",
+                &format!("type=oci,dest=image.tar,compression-level={level}"),
+                "ctx",
+            ]);
+            fs::read(lab.path("image.tar")).unwrap()
+        };
+        let bytes = build();
+        assert_eq!(bytes, build());
+        let root = tempdir().unwrap();
+        tar::Archive::new(&bytes[..]).unpack(root.path()).unwrap();
+        let index: Value =
+            serde_json::from_slice(&fs::read(root.path().join("index.json")).unwrap()).unwrap();
+        let manifest: Value =
+            serde_json::from_slice(&blob(root.path(), &index["manifests"][0])).unwrap();
+        let config: Value =
+            serde_json::from_slice(&blob(root.path(), &manifest["config"])).unwrap();
+        let data = blob(root.path(), &manifest["layers"][0]);
+        let mut raw = Vec::new();
+        GzDecoder::new(&data[..]).read_to_end(&mut raw).unwrap();
+        assert_eq!(
+            config["rootfs"]["diff_ids"][0],
+            format!("sha256:{}", hex::encode(Sha256::digest(&raw)))
+        );
+        assert_eq!(&raw[512..512 + payload.len()], &payload);
+    }
+}
+
+#[test]
+fn seekable_stage_copy_handles_long_names_and_rebuilds_an_invalid_index() {
+    let lab = Lab::new("");
+    let name = "tool".repeat(36);
+    lab.write("ctx/tree/a", "first");
+    lab.write(&format!("ctx/tree/{name}"), "wanted");
+    lab.write("ctx/tree/z", "last");
+    for dest in ["first", "second"] {
+        lab.write(
+            "ctx/Dockerfile",
+            &format!(
+                "FROM scratch AS source\nCOPY tree /out\nFROM scratch\nCOPY --from=source /out/{name} /{dest}\n"
+            ),
+        );
+        let run = lab
+            .command()
+            .env("FLASHBAKE_TIMINGS", "1")
+            .args(["build", "-o", dest, "ctx"])
+            .output()
+            .unwrap();
+        let log = String::from_utf8_lossy(&run.stderr);
+        assert!(
+            run.status.success() && log.contains("stream stage file"),
+            "{log}"
+        );
+        assert_eq!(
+            fs::read_to_string(lab.path(&format!("{dest}/{dest}"))).unwrap(),
+            "wanted"
+        );
+        if dest == "first" {
+            for path in fs::read_dir(lab.path("store/v2/indexes")).unwrap() {
+                fs::write(path.unwrap().path(), b"broken index").unwrap();
+            }
+        } else {
+            assert!(log.contains("CACHED COPY tree"), "{log}");
+        }
+    }
+}
+
+#[test]
+fn independent_stages_share_an_ancestor_and_preserve_copy_order() {
+    let lab = Lab::new(
+        "FROM scratch AS common\nCOPY shared /shared\n\
+         FROM common AS left\nCOPY left /output\n\
+         FROM common AS right\nCOPY right /output\n\
+         FROM scratch AS unused\nCOPY missing /missing\n\
+         FROM common\nCOPY --from=left /output /both\n\
+         COPY --from=right /output /both\nCOPY --from=left /shared /again\n",
+    );
+    lab.write("ctx/shared", "same");
+    lab.write("ctx/left", "one");
+    lab.write("ctx/right", "two");
+    let cold = lab.ok(&["build", "-q", "--no-cache", "-o", "out", "ctx"]);
+    assert_eq!(fs::read_to_string(lab.path("out/both")).unwrap(), "two");
+    assert_eq!(fs::read_to_string(lab.path("out/again")).unwrap(), "same");
+    assert_eq!(lab.ok(&["build", "-q", "ctx"]).stdout, cold.stdout);
+}

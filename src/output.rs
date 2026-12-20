@@ -5,17 +5,193 @@ use crate::{
     platform::Platform,
     registry,
     rootfs::flattened,
-    store::{Image, LAYOUT, Store, atomic, parent},
+    store::{Descriptor, Image, LAYOUT, Store, atomic, parent},
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::json;
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{self, BufWriter, Write},
+    io::{self, BufWriter, Read, Write},
     path::Path,
 };
 use tempfile::NamedTempFile;
+
+const END: [u8; 1024] = [0; 1024];
+
+fn padding(size: u64) -> usize {
+    ((512 - (size % 512)) % 512) as usize
+}
+
+// Layout paths are fixed and fit in a single GNU header. Keeping the writer
+// concrete lets std::io::copy use the kernel's file-to-file/pipe fast paths.
+fn header(out: &mut impl Write, path: &Path, size: u64) -> Result<()> {
+    let mut h = tar::Header::new_gnu();
+    h.set_size(size);
+    h.set_uid(0);
+    h.set_gid(0);
+    h.set_mode(0o644);
+    h.set_mtime(0);
+    h.set_path(path)?;
+    h.set_cksum();
+    out.write_all(h.as_bytes())?;
+    Ok(())
+}
+
+// A tar member's payload normally starts at a multiple of 512. An unaligned
+// destination defeats reflinks on common 4 KiB filesystems. A standard PAX
+// comment pads the next header without adding a file or changing blob bytes.
+fn align_payload(position: u64) -> Result<Vec<u8>> {
+    let extra = (4096 - (position as usize % 4096 + 512)) % 4096;
+    if extra == 0 {
+        return Ok(Vec::new());
+    }
+    // A PAX record needs one header block and at least one data block.
+    let extra = if extra == 512 { 4608 } else { extra };
+    let record = extra - 512;
+    let mut pax = tar::Header::new_ustar();
+    // BusyBox requires a nonempty name even for an extended header.
+    pax.set_path("PaxHeaders/flashbake")?;
+    pax.set_entry_type(tar::EntryType::XHeader);
+    pax.set_size(record as u64);
+    pax.set_mode(0o644);
+    pax.set_mtime(0);
+    pax.set_cksum();
+    let mut bytes = Vec::with_capacity(extra + 512);
+    bytes.extend_from_slice(pax.as_bytes());
+    // The decimal PAX length includes the length itself and the final LF.
+    write!(bytes, "{record} comment=Flashbake blob alignment")?;
+    bytes.resize(extra - 1, b' ');
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+pub struct Archive<'a> {
+    prefix: Vec<u8>,
+    blobs: Vec<(Vec<u8>, &'a Descriptor)>,
+    len: u64,
+}
+
+impl<'a> Archive<'a> {
+    pub fn new(groups: &'a [Named], docker: bool) -> Result<Self> {
+        Self::plan(groups, docker, None)
+    }
+
+    /// Only the Docker transport can omit blobs confirmed by the same daemon.
+    pub fn docker_load(group: &'a Named, omit_prefix: usize) -> Result<Self> {
+        Self::plan(std::slice::from_ref(group), true, Some(omit_prefix))
+    }
+
+    fn plan(groups: &'a [Named], docker: bool, omit_prefix: Option<usize>) -> Result<Self> {
+        let mut prefix = Vec::new();
+        let mut add = |name: &str, data: &[u8]| -> Result<()> {
+            header(&mut prefix, Path::new(name), data.len() as u64)?;
+            prefix.extend_from_slice(data);
+            prefix.extend_from_slice(&END[..padding(data.len() as u64)]);
+            Ok(())
+        };
+        let entries = groups
+            .iter()
+            .flat_map(|group| group.bundle.root.named(&group.names))
+            .collect();
+        let index = bundle::layout(entries)?;
+        add("oci-layout", LAYOUT)?;
+        add("index.json", &index)?;
+        if docker {
+            let mut records = vec![];
+            for group in groups {
+                let tags: Vec<_> = group
+                    .names
+                    .iter()
+                    .map(|n| {
+                        n.strip_prefix("docker.io/library/")
+                            .or_else(|| n.strip_prefix("docker.io/"))
+                            .unwrap_or(n)
+                    })
+                    .collect();
+                for member in group.bundle.images() {
+                    let layers = member
+                        .layers
+                        .iter()
+                        .map(|d| d.path())
+                        .collect::<Result<Vec<_>>>()?;
+                    records.push(
+                        json!({"Config":member.config.path()?, "RepoTags":tags, "Layers":layers}),
+                    );
+                }
+            }
+            add("manifest.json", &serde_json::to_vec(&records)?)?;
+        }
+        let mut seen: HashSet<_> = omit_prefix
+            .into_iter()
+            .flat_map(|omit| {
+                groups
+                    .iter()
+                    .flat_map(|g| g.bundle.images())
+                    .flat_map(move |m| m.layers.iter().take(omit))
+                    .map(|d| &d.digest)
+            })
+            .collect();
+        let mut position = prefix.len() as u64;
+        let mut blobs = Vec::new();
+        for d in groups.iter().flat_map(|g| g.bundle.blobs()) {
+            if !seen.insert(&d.digest) {
+                continue;
+            }
+            let mut meta = if omit_prefix.is_none() && d.size >= 64 * 1024 {
+                align_payload(position)?
+            } else {
+                Vec::with_capacity(512)
+            };
+            header(&mut meta, &d.path()?, d.size)?;
+            position += meta.len() as u64 + d.size + padding(d.size) as u64;
+            blobs.push((meta, d));
+        }
+        Ok(Self {
+            prefix,
+            blobs,
+            len: position + END.len() as u64,
+        })
+    }
+
+    pub fn len(&self) -> u64 {
+        self.len
+    }
+
+    pub fn write(&self, store: &Store, out: &mut impl Write) -> Result<()> {
+        out.write_all(&self.prefix)?;
+        for (meta, d) in &self.blobs {
+            let file = File::open(store.path(d)?)?;
+            ensure!(
+                file.metadata()?.len() == d.size,
+                "truncated blob {}",
+                d.digest
+            );
+            out.write_all(meta)?;
+            ensure!(
+                io::copy(&mut file.take(d.size), out)? == d.size,
+                "truncated blob {}",
+                d.digest
+            );
+            out.write_all(&END[..padding(d.size)])?;
+        }
+        out.write_all(&END)?;
+        Ok(())
+    }
+
+    pub fn save(&self, store: &Store, dest: &Path) -> Result<()> {
+        if dest == Path::new("-") {
+            let mut out = BufWriter::with_capacity(256 * 1024, io::stdout().lock());
+            self.write(store, &mut out)?;
+            out.flush()?;
+        } else {
+            let mut temp = NamedTempFile::new_in(parent(dest))?;
+            self.write(store, temp.as_file_mut())?;
+            temp.persist(dest)?;
+        }
+        Ok(())
+    }
+}
 
 fn file_entry(
     tar: &mut tar::Builder<&mut dyn Write>,
@@ -30,81 +206,6 @@ fn file_entry(
     h.set_mode(0o644);
     h.set_mtime(0);
     tar.append_data(&mut h, path, src)?;
-    Ok(())
-}
-
-pub fn archive(
-    store: &Store,
-    groups: &[Named],
-    docker: bool,
-    omit_prefix: usize,
-    out: &mut dyn Write,
-) -> Result<()> {
-    let mut tar = tar::Builder::new(out);
-    let entries = groups
-        .iter()
-        .flat_map(|group| group.bundle.root.named(&group.names))
-        .collect();
-    let index = bundle::layout(entries)?;
-    file_entry(
-        &mut tar,
-        Path::new("oci-layout"),
-        LAYOUT.len() as u64,
-        LAYOUT,
-    )?;
-    file_entry(
-        &mut tar,
-        Path::new("index.json"),
-        index.len() as u64,
-        &index[..],
-    )?;
-    if docker {
-        let mut records = vec![];
-        for group in groups {
-            let tags: Vec<_> = group
-                .names
-                .iter()
-                .map(|n| {
-                    n.strip_prefix("docker.io/library/")
-                        .or_else(|| n.strip_prefix("docker.io/"))
-                        .unwrap_or(n)
-                })
-                .collect();
-            for member in group.bundle.images() {
-                let layers = member
-                    .layers
-                    .iter()
-                    .map(|d| d.path())
-                    .collect::<Result<Vec<_>>>()?;
-                records.push(
-                    json!({"Config":member.config.path()?, "RepoTags":tags, "Layers":layers}),
-                );
-            }
-        }
-        let manifest = serde_json::to_vec(&records)?;
-        file_entry(
-            &mut tar,
-            Path::new("manifest.json"),
-            manifest.len() as u64,
-            &manifest[..],
-        )?;
-    }
-    // Only the local Docker transport may omit layers confirmed in that engine.
-    let mut seen: HashSet<_> = groups
-        .iter()
-        .flat_map(|g| g.bundle.images())
-        .flat_map(|m| m.layers.iter().take(omit_prefix))
-        .map(|d| &d.digest)
-        .collect();
-    for d in groups.iter().flat_map(|g| g.bundle.blobs()) {
-        if !seen.insert(&d.digest) {
-            continue;
-        }
-        let f = File::open(store.path(d)?)?;
-        ensure!(f.metadata()?.len() == d.size, "truncated blob {}", d.digest);
-        file_entry(&mut tar, &d.path()?, d.size, f)?;
-    }
-    tar.finish()?;
     Ok(())
 }
 
@@ -348,15 +449,10 @@ pub fn publish(store: &Store, images: &[Image], opts: &Build) -> Result<()> {
         };
         if let Some(dest) = &out.dest {
             match out.kind.as_str() {
-                "oci" | "docker" => write_to(dest, |writer| {
-                    archive(
-                        store,
-                        std::slice::from_ref(&group),
-                        out.kind == "docker",
-                        0,
-                        writer,
-                    )
-                })?,
+                "oci" | "docker" => {
+                    Archive::new(std::slice::from_ref(&group), out.kind == "docker")?
+                        .save(store, dest)?
+                }
                 "local" | "tar" => filesystem(
                     store,
                     &images,
@@ -421,4 +517,32 @@ pub fn publish(store: &Store, images: &[Image], opts: &Build) -> Result<()> {
         cli::line(format_args!("{id}"))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pax_padding_aligns_every_block_offset_without_extra_entries() {
+        for position in (0..4096).step_by(512) {
+            let mut bytes = align_payload(position).unwrap();
+            assert_eq!((position + bytes.len() as u64 + 512) % 4096, 0);
+            if !bytes.is_empty() {
+                assert_ne!(bytes[0], 0);
+            }
+            header(&mut bytes, Path::new("blob"), 2).unwrap();
+            bytes.extend_from_slice(b"ok");
+            bytes.extend_from_slice(&END[..510]);
+            bytes.extend_from_slice(&END);
+            let mut archive = tar::Archive::new(&bytes[..]);
+            let mut entries = archive.entries().unwrap();
+            let mut entry = entries.next().unwrap().unwrap();
+            assert_eq!(&*entry.path().unwrap(), Path::new("blob"));
+            let mut body = String::new();
+            entry.read_to_string(&mut body).unwrap();
+            assert_eq!(body, "ok");
+            assert!(entries.next().is_none());
+        }
+    }
 }

@@ -217,15 +217,11 @@ fn ssh(state: &mut Attached, paths: &[PathBuf], dst: &Path, m: &Mount) -> Result
     permissions(dst, m)
 }
 
-pub fn attach(
-    store: &Store,
-    root: &Path,
-    dir: &Path,
+pub(crate) fn lock_caches(
+    directory: &Path,
     mounts: &[Mount],
-    inputs: &Inputs,
-    config: &mut Value,
-) -> Result<Attached> {
-    let mut state = Attached::default();
+    state: &mut Attached,
+) -> Result<BTreeMap<String, PathBuf>> {
     let mut keys = BTreeMap::new();
     for m in mounts.iter().filter(|m| m.kind == Kind::Cache) {
         let sharing = keys.entry(hash(&m.id)).or_insert(m.sharing);
@@ -239,10 +235,23 @@ pub fn attach(
     }
     let mut caches = BTreeMap::new();
     for (key, mode) in keys {
-        let (file, path) = acquire(&store.root.join("mounts").join(&key), mode)?;
+        let (file, path) = acquire(&directory.join(&key), mode)?;
         caches.insert(key, path);
         state.locks.push(file);
     }
+    Ok(caches)
+}
+
+pub fn attach(
+    store: &Store,
+    root: &Path,
+    dir: &Path,
+    mounts: &[Mount],
+    inputs: &Inputs,
+    config: &mut Value,
+) -> Result<Attached> {
+    let mut state = Attached::default();
+    let caches = lock_caches(&store.root.join("mounts"), mounts, &mut state)?;
     let mut forwarded = false;
     for (i, m) in mounts.iter().enumerate() {
         let mut data = dir.join(format!("mount-{i}"));
@@ -329,3 +338,6 @@ pub fn attach(
     }
     Ok(state)
 }
+
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+pub(crate) mod pod;

@@ -6,18 +6,16 @@ use crate::{
     store::{Committed, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
-use reqwest::{
-    StatusCode,
-    blocking::{Body, Client},
-};
+mod socket;
 use serde_json::Value;
+use socket::request;
 use std::{
     env, fs,
     io::{self, BufRead, BufReader, BufWriter, Write},
     os::unix::process::CommandExt,
     path::PathBuf,
     process::{Command, Stdio},
-    time::Duration,
+    sync::LazyLock,
 };
 
 /// Translate Docker's common global flags before clap parses the build
@@ -152,12 +150,19 @@ pub fn available() -> bool {
 }
 
 pub enum Engine {
-    Socket(Client, String),
+    Socket(socket::Client, String),
     Cli(PathBuf),
 }
 
 impl Engine {
-    pub fn open() -> Result<Self> {
+    pub fn open() -> Result<&'static Self> {
+        // Global Docker options are resolved before CLI dispatch. Negotiate
+        // once even when both base lookup and --load need the daemon.
+        static ENGINE: LazyLock<Result<Engine>> = LazyLock::new(Engine::connect);
+        ENGINE.as_ref().map_err(|e| anyhow::anyhow!("{e:#}"))
+    }
+
+    fn connect() -> Result<Self> {
         if !custom_context()
             && env::var_os("DOCKER_API_VERSION").is_none()
             && let Some(host) = env::var("DOCKER_HOST")
@@ -171,41 +176,29 @@ impl Engine {
     }
 
     fn socket(path: &str) -> Result<Self> {
-        let client = Client::builder()
-            .unix_socket(PathBuf::from(path))
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(600))
-            .build()?;
-        let ping = client
-            .head("http://localhost/_ping")
-            .timeout(Duration::from_secs(2))
-            .send()?
-            .error_for_status()?;
-        let version = ping
-            .headers()
-            .get("API-Version")
-            .context("missing Docker API version")?
-            .to_str()?;
+        let socket = socket::Client::new(path);
+        let ping = request(&socket, "HEAD", "/_ping", None)?;
+        ensure!(ping.status == 200, "Docker ping failed");
+        let version = ping.version.context("missing Docker API version")?;
         let minor = version
             .strip_prefix("1.")
             .context("unsupported API version")?
             .parse::<u32>()?;
         ensure!(minor >= 48, "Docker API too old for platform selection");
         Ok(Self::Socket(
-            client,
-            format!("http://localhost/v1.{}/images", minor.min(57)),
+            socket,
+            format!("/v1.{}/images", minor.min(57)),
         ))
     }
 
     pub fn inspect(&self, name: &str) -> Result<Option<String>> {
         match self {
             Self::Socket(client, prefix) => {
-                let response = client.get(format!("{prefix}/{name}/json")).send()?;
-                if response.status() == StatusCode::NOT_FOUND {
+                let response = request(client, "GET", &format!("{prefix}/{name}/json"), None)?;
+                if response.status == 404 {
                     return Ok(None);
                 }
-                let obj: Value = serde_json::from_reader(response.error_for_status()?)?;
+                let obj: Value = serde_json::from_reader(response.success()?)?;
                 Ok(Some(
                     obj["Id"]
                         .as_str()
@@ -236,11 +229,7 @@ impl Engine {
         let import = |input: &mut dyn io::Read| -> Result<_> {
             #[cfg(target_os = "linux")]
             if let Some(executor) = prefetch {
-                return crate::archive::selected(store.import_with(
-                    input,
-                    Some(platform),
-                    |d, src, dest| executor.stream_blob(store, d, src, dest),
-                )?);
+                return executor.import_docker(store, platform, input);
             }
             #[cfg(not(target_os = "linux"))]
             let _ = prefetch;
@@ -249,14 +238,20 @@ impl Engine {
         match self {
             Self::Socket(client, prefix) => {
                 let platform = serde_json::to_string(platform)?;
-                let response = client
-                    .get(format!("{prefix}/{name}/get"))
-                    .query(&[("platform", platform)])
-                    .send()?;
-                if response.status() == StatusCode::NOT_FOUND {
+                let platform = percent_encoding::utf8_percent_encode(
+                    &platform,
+                    percent_encoding::NON_ALPHANUMERIC,
+                );
+                let response = request(
+                    client,
+                    "GET",
+                    &format!("{prefix}/{name}/get?platform={platform}"),
+                    None,
+                )?;
+                if response.status == 404 {
                     return Ok(None);
                 }
-                Ok(Some(import(&mut response.error_for_status()?)?))
+                Ok(Some(import(&mut response.success()?)?))
             }
             Self::Cli(bin) => {
                 let mut process = Command::new(bin)
@@ -273,28 +268,16 @@ impl Engine {
     }
 
     fn import(&self, store: &Store, group: &Named, omit_prefix: usize) -> Result<()> {
-        let write = |stream: &mut dyn Write| -> Result<()> {
-            let mut out = BufWriter::with_capacity(256 * 1024, stream);
-            crate::output::archive(
-                store,
-                std::slice::from_ref(group),
-                true,
-                omit_prefix,
-                &mut out,
-            )?;
-            out.flush()?;
-            Ok(())
-        };
+        let archive = crate::output::Archive::docker_load(group, omit_prefix)?;
         match self {
-            Self::Socket(client, prefix) => std::thread::scope(|scope| {
-                let (reader, mut writer) = io::pipe()?;
-                let task = scope.spawn(move || write(&mut writer));
-                let response = client
-                    .post(format!("{prefix}/load?quiet=1"))
-                    .header("Content-Type", "application/x-tar")
-                    .body(Body::new(reader))
-                    .send()?
-                    .error_for_status()?;
+            Self::Socket(client, prefix) => {
+                let response = request(
+                    client,
+                    "POST",
+                    &format!("{prefix}/load?quiet=1"),
+                    Some((store, &archive)),
+                )?
+                .success()?;
                 for line in BufReader::new(response).lines() {
                     let msg: Value = serde_json::from_str(&line?)?;
                     if let Some(message) = msg["error"]
@@ -304,16 +287,22 @@ impl Engine {
                         bail!("Docker load: {message}");
                     }
                 }
-                task.join()
-                    .map_err(|_| anyhow::anyhow!("Docker export thread failed"))?
-            }),
+                Ok(())
+            }
             Self::Cli(bin) => {
                 let mut process = Command::new(bin)
                     .args(["image", "load", "--quiet"])
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
                     .spawn()?;
-                let result = write(&mut process.stdin.take().context("missing Docker stdin")?);
+                let mut stdin = BufWriter::with_capacity(
+                    256 * 1024,
+                    process.stdin.take().context("missing Docker stdin")?,
+                );
+                let result = archive
+                    .write(store, &mut stdin)
+                    .and_then(|()| Ok(stdin.flush()?));
+                drop(stdin);
                 let status = process.wait()?;
                 ensure!(status.success(), "Docker image load failed ({status})");
                 result

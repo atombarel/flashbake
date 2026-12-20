@@ -244,7 +244,7 @@ impl Store {
         &self,
         input: impl Read,
         platform: Option<&Platform>,
-        copy: impl Fn(&Descriptor, &mut dyn Read, &mut BlobWriter) -> Result<()>,
+        mut copy: impl FnMut(&Descriptor, &mut dyn Read, &mut BlobWriter) -> Result<()>,
     ) -> Result<Vec<Named>> {
         let mut index: Option<Value> = None;
         let mut legacy = None;

@@ -7,6 +7,7 @@ import io
 import json
 import os
 import platform
+import random
 import subprocess
 import tarfile
 import tempfile
@@ -25,12 +26,16 @@ def digest(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
-def layer(i):
+def layer(i, large=False):
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as archive:
         entry = tarfile.TarInfo("value")
         entry.size = 1
         archive.addfile(entry, io.BytesIO(str(i).encode()))
+        if large:
+            entry = tarfile.TarInfo("payload")
+            entry.size = 1024 * 1024
+            archive.addfile(entry, io.BytesIO(random.Random(7).randbytes(entry.size)))
     return buf.getvalue()
 
 
@@ -44,14 +49,24 @@ def check(mode, cache):
         return {"digest": digest(data), "size": len(data), "mediaType": MEDIA + kind}
 
     # Keep a repeated descriptor in the manifest but fetch its content once.
-    raw = [layer(i) for i in (0, 1, 2, 3, 4, 1)]
+    streaming = mode in ("stream", "late-corruption", "truncated")
+    raw = [layer(i, streaming and i == 0) for i in (0, 1, 2, 3, 4, 1)]
     layers = [blob(gzip.compress(data, mtime=0), "layer.v1.tar+gzip") for data in raw]
     if mode == "invalid-archive":
         layers[0] = blob(b"bad gzip", "layer.v1.tar+gzip")
+    if streaming:
+        del blobs[layers[2]["digest"]]
+        layers[2] = blob(raw[2], "layer.v1.tar")
     first = layers[0]["digest"]
     fifth = layers[4]["digest"]
     if mode == "bad-digest":
         blobs[first] = bytes(len(blobs[first]))
+    if mode == "late-corruption":
+        # A different (but valid) gzip timestamp changes the digest without
+        # invalidating the tar, decompressor checksum or declared length.
+        data = bytearray(blobs[first])
+        data[4] ^= 1
+        blobs[first] = bytes(data)
     config = {
         "os": "linux",
         # No binaries or RUN instructions, so all hosts can use this fixture.
@@ -101,6 +116,23 @@ def check(mode, cache):
             self.send_header("Content-Type", kind)
             self.send_header("Docker-Content-Digest", digest(data))
             self.end_headers()
+            if streaming and path.endswith(first):
+                middle = len(data) // 2
+                self.wfile.write(data[:middle])
+                self.wfile.flush()
+                deadline = time.monotonic() + 8
+                # Withhold the tail until we see a partial private extraction.
+                while not any((store / "work").glob("*/payload")):
+                    if time.monotonic() >= deadline:
+                        return
+                    time.sleep(0.01)
+                if any((store / d / first[7:]).exists()
+                       for d in ("snapshots", "indexes", "blobs/sha256")):
+                    return
+                gate.set()
+                if mode == "truncated":
+                    return
+                data = data[middle:]
             self.wfile.write(data)
 
     env = dict(
@@ -127,12 +159,14 @@ def check(mode, cache):
             server.shutdown()
             thread.join()
     assert not list((store / "work").iterdir())
-    if mode in ("bad-digest", "invalid-archive"):
+    if streaming:
+        assert gate.is_set(), (mode, run.stderr.decode())
+    if mode in ("bad-digest", "invalid-archive", "late-corruption", "truncated"):
         assert run.returncode != 0, mode
         assert not list((store / "bases").iterdir())
         assert not (store / "snapshots" / first[7:]).exists()
         assert not (store / "indexes" / first[7:]).exists()
-        if mode == "bad-digest":
+        if mode != "invalid-archive":
             assert not (store / "blobs/sha256" / first[7:]).exists()
     else:
         assert run.returncode == 0, run.stderr.decode()
@@ -140,13 +174,13 @@ def check(mode, cache):
         (ref,) = (store / "bases").iterdir()
         assert json.loads(ref.read_text())["layers"] == layers
         snapshots = {p.name for p in (store / "snapshots").iterdir()}
-        if mode == "overlap":
+        if mode in ("overlap", "stream"):
             assert gate.is_set()
             assert snapshots == {d["digest"][7:] for d in layers}
-            ctx = cache.parent / "ctx"
+            ctx = cache.parent / f"{mode}-ctx"
             ctx.mkdir()
             (ctx / "Dockerfile").write_text(f"FROM {tag}\n")
-            out = cache.parent / "out"
+            out = cache.parent / f"{mode}-out"
             subprocess.run(
                 [BIN, "build", "--platform=linux/amd64", "-q", "-o", out, ctx],
                 env=dict(env, FLASHBAKE_OFFLINE="1"),
@@ -163,6 +197,6 @@ if __name__ == "__main__":
         cases = ["blobs", "bad-digest"]
         if platform.system() == "Linux":
             # Only a Linux pull populates the snapshotter and unpacks layers.
-            cases.extend(["overlap", "invalid-archive"])
+            cases.extend(["overlap", "invalid-archive", "stream", "late-corruption", "truncated"])
         for case in cases:
             check(case, Path(tmp) / case)

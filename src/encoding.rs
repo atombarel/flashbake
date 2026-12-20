@@ -32,7 +32,7 @@ pub fn timestamp(epoch: u64) -> Result<String> {
 }
 
 fn rewrite(store: &Store, d: &Descriptor, epoch: Option<u64>) -> Result<crate::store::Layer> {
-    store.make_layer(None, |out| {
+    store.make_layer(None, d.size, |out| {
         let mut archive = tar::Archive::new(store.reader(d)?);
         for entry in archive.entries()? {
             let mut entry = entry?;
@@ -78,12 +78,21 @@ fn transcode(store: &Store, d: &Descriptor, out: &Export) -> Result<Descriptor> 
     let mut input = store.reader(d)?;
     let media = match out.compression.as_str() {
         "gzip" => {
-            let mut encoder = flate2::write::GzEncoder::new(
-                &mut blob,
-                flate2::Compression::new(out.gzip_level.unwrap().into()),
-            );
-            io::copy(&mut input, &mut encoder)?;
-            encoder.finish()?;
+            let level = flate2::Compression::new(out.gzip_level.unwrap().into());
+            if d.size >= 2 * 1024 * 1024 {
+                use gzp::{ZWriter, deflate::Gzip, par::compress::ParCompressBuilder};
+                let mut encoder = ParCompressBuilder::<Gzip>::new()
+                    .buffer_size(512 * 1024)?
+                    .num_threads(crate::parallel::cores().min(4))?
+                    .compression_level(level)
+                    .from_writer(blob);
+                io::copy(&mut input, &mut encoder)?;
+                blob = encoder.finish()?;
+            } else {
+                let mut encoder = flate2::write::GzEncoder::new(&mut blob, level);
+                io::copy(&mut input, &mut encoder)?;
+                encoder.finish()?;
+            }
             format!("{LAYER}+gzip")
         }
         "zstd" => {
@@ -117,33 +126,47 @@ pub fn convert(
             }
         }
     }
-    for (i, d) in image.layers.iter_mut().enumerate() {
+    let mut jobs = Vec::new();
+    for (i, d) in image.layers.iter().enumerate() {
         let new = i >= image.source_layers;
         let change = export.force
             || export.rewrite
             || new
                 && (matches!(export.compression.as_str(), "zstd" | "estargz")
                     || export.gzip_level != primary.gzip_level);
-        if !change {
-            continue;
+        if change {
+            image.docker_layers = image.docker_layers.min(i);
+            jobs.push((i, d.clone(), None::<String>));
         }
-        image.docker_layers = image.docker_layers.min(i);
-        if export.rewrite || d.estargz() {
-            let time = if export.rewrite {
-                Some(epoch.context("rewrite-timestamp requires SOURCE_DATE_EPOCH")?)
-            } else {
-                None
-            };
-            let rewritten = rewrite(store, d, time)?;
-            *d = rewritten.blob;
-            image.config["rootfs"]["diff_ids"][i] = json!(rewritten.diff_id);
-        }
-        if export.compression == "estargz" {
-            let layer = crate::stargz::encode(store, d, export.gzip_level.unwrap())?;
-            image.config["rootfs"]["diff_ids"][i] = json!(layer.diff_id);
-            *d = layer.blob;
-        } else if !(export.compression == "uncompressed" && d.media_type == LAYER) {
-            *d = transcode(store, d, export)?;
+    }
+    crate::parallel::try_for_each(
+        jobs.iter_mut(),
+        crate::parallel::cores().min(4),
+        |(_, d, diff_id)| {
+            if export.rewrite || d.estargz() {
+                let time = if export.rewrite {
+                    Some(epoch.context("rewrite-timestamp requires SOURCE_DATE_EPOCH")?)
+                } else {
+                    None
+                };
+                let rewritten = rewrite(store, d, time)?;
+                *d = rewritten.blob;
+                *diff_id = Some(rewritten.diff_id);
+            }
+            if export.compression == "estargz" {
+                let layer = crate::stargz::encode(store, d, export.gzip_level.unwrap())?;
+                *diff_id = Some(layer.diff_id);
+                *d = layer.blob;
+            } else if !(export.compression == "uncompressed" && d.media_type == LAYER) {
+                *d = transcode(store, d, export)?;
+            }
+            Ok(())
+        },
+    )?;
+    for (i, d, diff_id) in jobs {
+        image.layers[i] = d;
+        if let Some(diff_id) = diff_id {
+            image.config["rootfs"]["diff_ids"][i] = json!(diff_id);
         }
     }
     crate::cache::retain_inline(&mut image);

@@ -1,0 +1,16 @@
+# Build with a static musl flashbake in the context. See docs/pod-mode.md.
+FROM debian:bookworm-slim AS tools
+RUN apt-get update && apt-get install -y --no-install-recommends busybox-static ca-certificates
+RUN mkdir -p /flashbake/bin /flashbake/certs /flashbake/store /flashbake/tmp && \
+    cp /bin/busybox /flashbake/bin/ && \
+    for app in $(busybox --list); do [ "$app" = busybox ] || ln -sf busybox "/flashbake/bin/$app"; done && \
+    cp /etc/ssl/certs/ca-certificates.crt /flashbake/certs/ca.pem && \
+    touch /flashbake/.pod-root
+
+FROM scratch
+COPY --from=tools /flashbake /flashbake
+COPY --chmod=0755 flashbake /flashbake/bin/flashbake
+ENV PATH=/flashbake/bin SSL_CERT_FILE=/flashbake/certs/ca.pem FLASHBAKE_CACHE=/flashbake/store HOME=/flashbake TMPDIR=/flashbake/tmp
+RUN ["/flashbake/bin/sh","-c","true"]
+RUN ["/flashbake/bin/flashbake","--version"]
+CMD ["sh"]

@@ -2,8 +2,8 @@
 use crate::{
     metadata::{self, Attributes},
     permissions::Mode,
-    rootfs::{Catalog, clean, resolve},
-    store::{Descriptor, DigestWriter, Image, Layer, Store, key},
+    rootfs::{ACCOUNT_LIMIT, Catalog, Changes, FileInfo, Node, clean, resolve},
+    store::{Descriptor, DigestWriter, Image, Layer, LayerTar, Store, key},
 };
 use anyhow::{Context, Result, bail, ensure};
 use globset::{GlobBuilder, GlobMatcher};
@@ -17,6 +17,9 @@ use std::{
 };
 use walkdir::{WalkDir, os::unix::FileTypeExt as _};
 
+mod stat_cache;
+use stat_cache::{Stamp, StatCache};
+
 fn regular(path: &Path) -> Result<File> {
     let file = File::options()
         .read(true)
@@ -28,6 +31,71 @@ fn regular(path: &Path) -> Result<File> {
         path.display()
     );
     Ok(file)
+}
+
+// A cache lookup may retain up to this many source bytes for the tar pass.
+// Larger files are checked against the lookup digest when reopened.
+const COPY_BUFFER_LIMIT: u64 = 16 * 1024 * 1024;
+
+#[derive(Default)]
+struct CopyInput {
+    digest: String,
+    bytes: Option<Vec<u8>>,
+}
+
+impl CopyInput {
+    fn prepare(&mut self, item: &Item) -> Result<()> {
+        self.digest = match &item.source {
+            Source::File(p) => {
+                let mut file = regular(p)?.take(item.size.saturating_add(1));
+                let mut writer = DigestWriter::new(io::sink());
+                let size = if let Some(data) = &mut self.bytes {
+                    file.read_exact(data)?;
+                    writer.write_all(data)?;
+                    file.get_ref().metadata()?.len()
+                } else {
+                    io::copy(
+                        &mut io::BufReader::with_capacity(128 * 1024, &mut file),
+                        &mut writer,
+                    )?
+                };
+                ensure!(size == item.size, "source changed: {}", p.display());
+                if let Some(stamp) = &item.stamp {
+                    ensure!(
+                        Stamp::of(&file.get_ref().metadata()?) == **stamp,
+                        "source changed: {}",
+                        p.display()
+                    );
+                }
+                writer.digest()
+            }
+            other => key(other)?,
+        };
+        Ok(())
+    }
+}
+
+fn append_file<W: Write>(
+    tar: &mut tar::Builder<W>,
+    changes: Option<&mut Changes>,
+    header: &mut tar::Header,
+    path: &Path,
+    mut reader: impl Read,
+) -> Result<()> {
+    // Capture account databases from the bytes entering the tar even if the
+    // context changes immediately afterwards. No other file needs buffering.
+    if let Some(account) = changes.and_then(|c| c.account(path)) {
+        let mut bytes = Vec::new();
+        reader
+            .by_ref()
+            .take(ACCOUNT_LIMIT)
+            .read_to_end(&mut bytes)?;
+        *account = Some(String::from_utf8_lossy(&bytes).into_owned());
+        tar.append_data(header, path, bytes.as_slice().chain(reader))?;
+    } else {
+        tar.append_data(header, path, reader)?;
+    }
+    Ok(())
 }
 
 // On a cache miss the file is opened a second time for tar. Check what
@@ -218,11 +286,19 @@ pub struct Item {
     mtime: u64,
     #[serde(skip)]
     inode: Option<(u64, u64)>,
+    #[serde(skip)]
+    stamp: Option<Box<Stamp>>,
 }
 
 pub type Hardlinks = BTreeMap<((u64, u64), u32, u32, u32), PathBuf>;
 
 impl Item {
+    pub fn payload(items: &[Self]) -> u64 {
+        items
+            .iter()
+            .fold(0, |sum, item| sum.saturating_add(item.size))
+    }
+
     pub fn dir(path: PathBuf, uid: u32, gid: u32) -> Self {
         Self {
             path,
@@ -234,6 +310,7 @@ impl Item {
             attrs: Attributes::new(),
             mtime: 0,
             inode: None,
+            stamp: None,
         }
     }
     #[cfg(target_os = "linux")]
@@ -248,6 +325,7 @@ impl Item {
             attrs: Attributes::new(),
             mtime: 0,
             inode: None,
+            stamp: None,
         }
     }
     pub fn from_disk(
@@ -257,6 +335,16 @@ impl Item {
         mode: Option<u32>,
     ) -> Result<Self> {
         let meta = fs::symlink_metadata(src)?;
+        Self::with_metadata(src, path, owner, mode, &meta)
+    }
+
+    pub fn with_metadata(
+        src: &Path,
+        path: PathBuf,
+        owner: Option<(u32, u32)>,
+        mode: Option<u32>,
+        meta: &fs::Metadata,
+    ) -> Result<Self> {
         let (uid, gid) = owner.unwrap_or((meta.uid(), meta.gid()));
         let source = if meta.is_symlink() {
             Source::Link(fs::read_link(src)?)
@@ -287,6 +375,7 @@ impl Item {
             attrs: metadata::attributes(src)?,
             mtime: 0,
             inode: (meta.is_file() && meta.nlink() > 1).then_some((meta.dev(), meta.ino())),
+            stamp: None,
         })
     }
 
@@ -303,14 +392,42 @@ impl Item {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn append(&self, tar: &mut tar::Builder<&mut dyn Write>) -> Result<()> {
-        self.append_checked(tar, None, false)
+    pub fn append(&self, tar: &mut LayerTar<'_>, changes: &mut Changes) -> Result<()> {
+        self.append_layer(tar, changes, None, false)
     }
 
-    fn append_checked(
+    fn append_layer(
         &self,
-        tar: &mut tar::Builder<&mut dyn Write>,
-        expected: Option<&str>,
+        tar: &mut LayerTar<'_>,
+        changes: &mut Changes,
+        input: Option<&mut CopyInput>,
+        windows: bool,
+    ) -> Result<()> {
+        let offset = tar.get_ref().offset();
+        self.append_to(tar, Some(changes), input, windows)?;
+        let node = match &self.source {
+            Source::Directory => Node::Dir,
+            Source::Link(dest) => Node::Link(dest.clone()),
+            Source::Device(dev) => Node::Device(*dev),
+            Source::File(_) => offset.map_or(Node::File, Node::FileAt),
+            Source::Hardlink(_) | Source::Fifo => Node::File,
+            #[cfg(target_os = "linux")]
+            Source::Whiteout => Node::File,
+        };
+        let info = FileInfo {
+            uid: self.uid,
+            gid: self.gid,
+            mode: self.mode & 0o7777,
+            mtime: self.mtime,
+        };
+        changes.add(self.path.clone(), node, info, &self.attrs)
+    }
+
+    fn append_to<W: Write>(
+        &self,
+        tar: &mut tar::Builder<W>,
+        changes: Option<&mut Changes>,
+        input: Option<&mut CopyInput>,
         windows: bool,
     ) -> Result<()> {
         let mut h = tar::Header::new_gnu();
@@ -370,26 +487,36 @@ impl Item {
                 tar.append_data(&mut h, &self.path, io::empty())?;
             }
             Source::File(p) => {
-                let mut file = regular(p)?.take(self.size);
-                if let Some(expected) = expected {
-                    let mut reader = CheckedReader {
-                        input: &mut file,
-                        digest: DigestWriter::new(io::sink()),
-                    };
-                    tar.append_data(&mut h, &self.path, &mut reader)?;
+                if let Some(bytes) = input.as_ref().and_then(|i| i.bytes.as_deref()) {
+                    append_file(tar, changes, &mut h, &self.path, bytes)?;
+                } else {
+                    let mut file = regular(p)?.take(self.size);
+                    if let Some(input) = input {
+                        let mut reader = CheckedReader {
+                            input: io::BufReader::with_capacity(128 * 1024, &mut file),
+                            digest: DigestWriter::new(io::sink()),
+                        };
+                        append_file(tar, changes, &mut h, &self.path, &mut reader)?;
+                        let digest = reader.digest.digest();
+                        if input.digest.is_empty() {
+                            input.digest = digest;
+                        } else {
+                            ensure!(
+                                digest == input.digest,
+                                "{} changed during build",
+                                p.display()
+                            );
+                        }
+                    } else {
+                        let mut reader = io::BufReader::with_capacity(128 * 1024, &mut file);
+                        append_file(tar, changes, &mut h, &self.path, &mut reader)?;
+                    }
                     ensure!(
-                        reader.digest.digest() == expected,
+                        file.limit() == 0 && file.into_inner().metadata()?.len() == self.size,
                         "{} changed during build",
                         p.display()
                     );
-                } else {
-                    tar.append_data(&mut h, &self.path, &mut file)?;
                 }
-                ensure!(
-                    file.limit() == 0 && file.into_inner().metadata()?.len() == self.size,
-                    "{} changed during build",
-                    p.display()
-                );
             }
             #[cfg(target_os = "linux")]
             Source::Whiteout => {
@@ -470,30 +597,45 @@ impl Copy {
             let mut parents = BTreeMap::new();
             add_parents(&mut parents, view, &target, uid, gid)?;
             let mut h = tar::Header::new_gnu();
-            if self.owner.is_some() {
-                h.set_uid(uid.into());
-                h.set_gid(gid.into());
+            let (target_uid, target_gid) = if self.owner.is_some() {
+                (uid, gid)
             } else {
-                h.set_uid(header.uid()?);
-                h.set_gid(header.gid()?);
-            }
+                (header.uid()?.try_into()?, header.gid()?.try_into()?)
+            };
+            h.set_uid(target_uid.into());
+            h.set_gid(target_gid.into());
             let original = header.mode()? & 0o7777;
-            h.set_mode(
-                self.mode
-                    .as_ref()
-                    .map_or(Ok(original), |m| m.apply(original, false))?,
-            );
+            let mode = self
+                .mode
+                .as_ref()
+                .map_or(Ok(original), |m| m.apply(original, false))?;
+            h.set_mode(mode);
             h.set_mtime(0);
-            h.set_size(header.size()?);
-            store.make_layer(gzip_level, |tar| {
+            let size = header.size()?;
+            h.set_size(size);
+            let mut changes = Changes::default();
+            let layer = store.make_layer(gzip_level, size, |tar| {
                 for dir in parents.values() {
-                    dir.append_checked(tar, None, false)?;
+                    dir.append_layer(tar, &mut changes, None, false)?;
                 }
+                let offset = tar.get_ref().offset();
                 metadata::emit(tar, attrs)?;
-                let input = ArtifactReader(contents.take(header.size()?));
-                tar.append_data(&mut h, &target, input)?;
-                Ok(())
-            })
+                let input = ArtifactReader(contents.take(size));
+                append_file(tar, Some(&mut changes), &mut h, &target, input)?;
+                changes.add(
+                    target.clone(),
+                    offset.map_or(Node::File, Node::FileAt),
+                    FileInfo {
+                        uid: target_uid,
+                        gid: target_gid,
+                        mode: mode & 0o7777,
+                        mtime: 0,
+                    },
+                    attrs,
+                )
+            })?;
+            changes.publish(store, &layer.blob)?;
+            Ok(layer)
         })
     }
 }
@@ -552,13 +694,28 @@ impl ContextFiles<'_> {
         (!p.starts_with(&self.store.root) || self.root.starts_with(&self.store.root))
             && !self.ignore.excluded(p.strip_prefix(self.root).unwrap())
     }
-    fn walk(&self, p: &Path) -> impl Iterator<Item = Result<walkdir::DirEntry, walkdir::Error>> {
+    fn walk<'a>(
+        &'a self,
+        p: &'a Path,
+    ) -> impl Iterator<Item = Result<walkdir::DirEntry, walkdir::Error>> + 'a {
+        self.walk_filtered(p, None)
+    }
+    fn walk_filtered<'a>(
+        &'a self,
+        p: &'a Path,
+        excludes: Option<&'a Ignore>,
+    ) -> impl Iterator<Item = Result<walkdir::DirEntry, walkdir::Error>> + 'a {
         WalkDir::new(p)
             .follow_links(false)
             .follow_root_links(false)
             .sort_by_file_name()
             .into_iter()
-            .filter_entry(|e| {
+            .filter_entry(move |e| {
+                if e.depth() > 0
+                    && excludes.is_some_and(|x| x.can_prune(e.path().strip_prefix(p).unwrap()))
+                {
+                    return false;
+                }
                 (!e.path().starts_with(&self.store.root) || self.root.starts_with(&self.store.root))
                     && !self
                         .ignore
@@ -626,12 +783,16 @@ impl ContextFiles<'_> {
         no_cache: bool,
         gzip_level: Option<u8>,
     ) -> Result<(Layer, bool)> {
-        let items = self.collect(image, cache, spec)?;
-        self.layer(
+        let stats = (!no_cache && self.source_catalog.is_none())
+            .then(|| StatCache::open(self, &spec.sources))
+            .flatten();
+        let items = self.collect_inner(image, cache, spec, stats.is_some())?;
+        self.layer_with_cache(
             items.into_values().collect(),
             gzip_level,
             no_cache,
             image.windows(),
+            stats,
         )
     }
 
@@ -640,6 +801,16 @@ impl ContextFiles<'_> {
         image: &Image,
         cache: &mut Catalog,
         spec: &Copy,
+    ) -> Result<BTreeMap<PathBuf, Item>> {
+        self.collect_inner(image, cache, spec, false)
+    }
+
+    fn collect_inner(
+        &self,
+        image: &Image,
+        cache: &mut Catalog,
+        spec: &Copy,
+        record_stamps: bool,
     ) -> Result<BTreeMap<PathBuf, Item>> {
         let mut files = Vec::new();
         let excludes = Ignore::patterns(spec.exclude.iter().map(String::as_str))?;
@@ -679,7 +850,7 @@ impl ContextFiles<'_> {
             } else {
                 dest.clone()
             };
-            for e in self.walk(&file) {
+            for e in self.walk_filtered(&file, Some(&excludes)) {
                 let e = e?;
                 let relative = if dir {
                     e.path().strip_prefix(&file)?
@@ -715,12 +886,17 @@ impl ContextFiles<'_> {
                         .and_then(|catalog| catalog.ids(rel))
                         .unwrap_or((uid, gid))
                 };
-                let mut item = Item::from_disk(
+                let meta = fs::symlink_metadata(e.path())?;
+                let mut item = Item::with_metadata(
                     e.path(),
                     path.clone(),
                     Some(owner),
                     is_root.then_some(0o755),
+                    &meta,
                 )?;
+                if record_stamps && meta.is_file() {
+                    item.stamp = Some(Box::new(Stamp::of(&meta)));
+                }
                 if let Some(catalog) = self.source_catalog {
                     let rel = e.path().strip_prefix(self.root)?;
                     if let Some(device) = catalog.device(rel) {
@@ -746,13 +922,22 @@ impl ContextFiles<'_> {
 
     pub fn layer(
         &self,
-        mut items: Vec<Item>,
+        items: Vec<Item>,
         gzip_level: Option<u8>,
         no_cache: bool,
         windows: bool,
     ) -> Result<(Layer, bool)> {
-        // Hash bytes, not timestamps. Identical contexts in different checkouts share a cache.
-        let mut inputs = Vec::new();
+        self.layer_with_cache(items, gzip_level, no_cache, windows, None)
+    }
+
+    fn layer_with_cache(
+        &self,
+        mut items: Vec<Item>,
+        gzip_level: Option<u8>,
+        no_cache: bool,
+        windows: bool,
+        stats: Option<StatCache>,
+    ) -> Result<(Layer, bool)> {
         let mut links = Hardlinks::new();
         for item in &mut items {
             if windows {
@@ -760,47 +945,105 @@ impl ContextFiles<'_> {
             }
             item.deduplicate(&mut links);
         }
-        for item in &items {
-            let source = match &item.source {
-                Source::File(p) => {
-                    let mut writer = DigestWriter::new(io::sink());
-                    let size = io::copy(&mut regular(p)?, &mut writer)?;
-                    ensure!(size == item.size, "source changed: {}", p.display());
-                    writer.digest()
+        let cache_id = |inputs: &[CopyInput]| {
+            let keys: Vec<_> = items
+                .iter()
+                .zip(inputs)
+                .map(|(item, input)| {
+                    (
+                        &item.path,
+                        item.mode,
+                        item.uid,
+                        item.gid,
+                        item.mtime,
+                        &item.attrs,
+                        &input.digest,
+                    )
+                })
+                .collect();
+            key((
+                if windows {
+                    "copy-windows-v1"
+                } else {
+                    "copy-v4"
+                },
+                gzip_level,
+                keys,
+            ))
+        };
+        // On a push-only solve favor small files over large sequential
+        // reads. Keep the second pass off high-latency storage where possible.
+        let (mut budget, per_file) = if self.store.lazy_push && items.len() >= 4096 {
+            (128 << 20, 256 << 10)
+        } else {
+            (COPY_BUFFER_LIMIT, 1 << 20)
+        };
+        let mut inputs: Vec<_> = items
+            .iter()
+            .map(|item| {
+                let mut input = CopyInput::default();
+                if let Some(digest) = stats.as_ref().and_then(|s| s.lookup(item)) {
+                    input.digest = digest;
+                } else if !no_cache
+                    && matches!(item.source, Source::File(_))
+                    && item.size <= budget.min(per_file)
+                {
+                    budget -= item.size;
+                    input.bytes = Some(vec![0; item.size as usize]);
                 }
-                other => key(other)?,
-            };
-            inputs.push((
-                &item.path,
-                item.mode,
-                item.uid,
-                item.gid,
-                item.mtime,
-                &item.attrs,
-                source,
-            ));
-        }
-        let id = key((
-            if windows {
-                "copy-windows-v1"
+                input
+            })
+            .collect();
+        let id = if no_cache {
+            None
+        } else {
+            let mut pending = Vec::new();
+            for (item, input) in items.iter().zip(&mut inputs) {
+                if input.digest.is_empty() {
+                    pending.push((item, input));
+                }
+            }
+            let dirty = stats.is_some() && pending.iter().any(|(item, _)| item.stamp.is_some());
+            let threads = if pending.len() >= 64
+                || pending.len() > 1 && Item::payload(&items) >= 1024 * 1024
+            {
+                crate::parallel::cores().min(8)
             } else {
-                "copy-v4"
-            },
-            gzip_level,
-            &inputs,
-        ))?;
-        if !no_cache && let Some(layer) = self.store.cached_step(&id)? {
-            return Ok((layer, true));
-        }
-        let layer = self.store.make_layer(gzip_level, |tar| {
-            if windows {
-                crate::winlayers::roots(tar)?;
+                1
+            };
+            crate::parallel::try_for_each(pending.into_iter(), threads, |(item, input)| {
+                input.prepare(item)
+            })?;
+            if dirty && let Some(cache) = &stats {
+                // A missing or unwritable sidecar only costs another hash next time.
+                let _ = cache.save(&items, &inputs);
             }
-            for (item, (_, _, _, _, _, _, source)) in items.iter().zip(&inputs) {
-                item.append_checked(tar, Some(source), windows)?;
+            let id = cache_id(&inputs)?;
+            if let Some(layer) = self.store.cached_step(&id)? {
+                return Ok((layer, true));
             }
-            Ok(())
-        })?;
+            Some(id)
+        };
+        let mut changes = Changes::default();
+        let layer = self
+            .store
+            .make_layer(gzip_level, Item::payload(&items), |tar| {
+                if windows {
+                    crate::winlayers::roots(tar)?;
+                }
+                for (item, input) in items.iter().zip(&mut inputs) {
+                    if no_cache && !matches!(item.source, Source::File(_)) {
+                        input.prepare(item)?;
+                    }
+                    item.append_layer(tar, &mut changes, Some(input), windows)?;
+                }
+                Ok(())
+            })?;
+        changes.publish(self.store, &layer.blob)?;
+        let id = match id {
+            Some(id) => id,
+            None => cache_id(&inputs)?,
+        };
         self.store.remember(&id, &layer)?;
         Ok((layer, false))
     }
@@ -842,7 +1085,7 @@ pub fn append_tree(
             item.mtime = epoch;
         }
         item.deduplicate(&mut links);
-        item.append_checked(tar, None, false)?;
+        item.append_to(tar, None, None, false)?;
     }
     Ok(())
 }

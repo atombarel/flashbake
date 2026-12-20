@@ -1,0 +1,25 @@
+# Use a protected, disposable pod running as root for trusted Dockerfiles and bases.
+# Set FLASHBAKE_CI_IMAGE to the image built from ci/Dockerfile.pod, preferably by digest.
+build-image:
+  stage: build
+  image:
+    name: "$FLASHBAKE_CI_IMAGE"
+    entrypoint: [""]
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true"'
+  variables:
+    FLASHBAKE_ENGINE: native
+    FLASHBAKE_RUNTIME: pod
+  script:
+    - |
+      set -eu
+      image="$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+      flashbake build -t "$image" .
+      # For a public base, registry credentials are only needed at push time.
+      umask 077
+      DOCKER_CONFIG=$(mktemp -d)
+      export DOCKER_CONFIG
+      trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+      auth=$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 -w0)
+      printf '{"auths":{"%s":{"auth":"%s"}}}\n' "$CI_REGISTRY" "$auth" >"$DOCKER_CONFIG/config.json"
+      flashbake push "$image"

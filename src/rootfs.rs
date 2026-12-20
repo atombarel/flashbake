@@ -9,6 +9,11 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use tempfile::TempDir;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+pub(crate) mod pod;
 
 pub fn clean(path: &Path) -> Result<PathBuf> {
     let mut result = PathBuf::new();
@@ -78,21 +83,29 @@ pub fn resolve(root: &Path, path: &Path) -> Result<PathBuf> {
     Ok(root.join(rel))
 }
 
-#[derive(Serialize, Deserialize)]
-enum Node {
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq, Eq)]
+pub(crate) enum Node {
+    #[serde(rename = "f", alias = "File")]
     File,
+    #[serde(rename = "a")]
+    FileAt(u64),
+    #[serde(rename = "d", alias = "Dir")]
     Dir,
+    #[serde(rename = "l", alias = "Link")]
     Link(PathBuf),
+    #[serde(rename = "v", alias = "Device")]
     Device(crate::metadata::Device),
+    #[serde(rename = "w", alias = "Whiteout")]
     Whiteout,
+    #[serde(rename = "o", alias = "Opaque")]
     Opaque,
 }
-#[derive(Clone, Copy, Serialize, Deserialize)]
-struct FileInfo {
-    uid: u32,
-    gid: u32,
-    mode: u32,
-    mtime: u64,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct FileInfo {
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u32,
+    pub mtime: u64,
 }
 impl FileInfo {
     fn read(header: &tar::Header) -> Result<Self> {
@@ -105,8 +118,8 @@ impl FileInfo {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
-struct Changes {
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub(crate) struct Changes {
     entries: Vec<(PathBuf, Node, FileInfo)>,
     users: Option<String>,
     groups: Option<String>,
@@ -114,7 +127,7 @@ struct Changes {
     attrs: std::collections::BTreeMap<PathBuf, crate::metadata::Attributes>,
 }
 
-fn index_path(store: &Store, d: &Descriptor) -> Result<PathBuf> {
+pub(crate) fn index_path(store: &Store, d: &Descriptor) -> Result<PathBuf> {
     Ok(store.root.join("indexes").join(d.snapshot_id()?))
 }
 
@@ -128,7 +141,21 @@ pub fn needs_index(store: &Store, image: &Image) -> Result<bool> {
     Ok(false)
 }
 
+pub const ACCOUNT_LIMIT: u64 = 4 * 1024 * 1024;
+
 impl Changes {
+    // MessagePack tuples avoid JSON tokenization for every path. Keep reading
+    // old v2 JSON caches and reconstruct damaged or unknown indexes from the blob.
+    const MAGIC: &[u8] = b"FBI\x02";
+
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        if let Some(data) = bytes.strip_prefix(Self::MAGIC) {
+            rmp_serde::from_slice(data).ok()
+        } else {
+            serde_json::from_slice(bytes).ok()
+        }
+    }
+
     fn windows(mut self) -> Self {
         self.entries.retain_mut(|(p, _, _)| {
             if let Some(name) = crate::winlayers::logical(p) {
@@ -151,9 +178,25 @@ impl Changes {
     fn scan(store: &Store, d: &Descriptor) -> Result<Self> {
         let path = index_path(store, d)?;
         if let Ok(bytes) = fs::read(&path)
-            && let Ok(index) = serde_json::from_slice(&bytes)
+            && let Some(index) = Self::decode(&bytes)
         {
             return Ok(index);
+        }
+        if store.lazy_push
+            && let Some(bytes) = store.steps.catalogs.lock().unwrap().get(&d.snapshot_id()?)
+            && let Some(index) = Self::decode(bytes)
+        {
+            return Ok(index);
+        }
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ))]
+        if crate::runtime::use_pod()
+            && let Some(changes) = pod::prepared(store, d)
+        {
+            changes.save(&path)?;
+            return Ok(changes);
         }
         let mut changes = Self::default();
         let mut tar = tar::Archive::new(store.reader(d)?);
@@ -161,7 +204,8 @@ impl Changes {
             let mut entry = entry?;
             let name = clean(&entry.path()?)?;
             if !d.internal_entry(&name) {
-                changes.record(name, &mut entry, None)?;
+                let attrs = crate::metadata::pax(&mut entry)?;
+                changes.record(name, &mut entry, None, attrs)?;
             }
         }
         std::io::copy(&mut tar.into_inner(), &mut std::io::sink())?;
@@ -170,67 +214,94 @@ impl Changes {
     }
 
     fn save(&self, path: &Path) -> Result<()> {
-        if let Ok(bytes) = serde_json::to_vec(self) {
+        let mut bytes = Self::MAGIC.to_vec();
+        bytes.reserve(self.entries.len().saturating_mul(48));
+        if rmp_serde::encode::write(&mut bytes, self).is_ok() {
             atomic(path, &bytes)?;
         }
         Ok(())
+    }
+
+    pub fn publish(&self, store: &Store, d: &Descriptor) -> Result<()> {
+        let path = index_path(store, d)?;
+        if !path.is_file() {
+            self.save(&path)?;
+        }
+        Ok(())
+    }
+
+    pub fn add(
+        &mut self,
+        mut name: PathBuf,
+        mut node: Node,
+        info: FileInfo,
+        attrs: &crate::metadata::Attributes,
+    ) -> Result<()> {
+        let Some(file) = name.file_name() else {
+            return Ok(());
+        };
+        if !attrs.is_empty() {
+            self.attrs.insert(name.clone(), attrs.clone());
+        }
+        if file == ".wh..wh..opq" {
+            name.pop();
+            node = Node::Opaque;
+        } else if let Some(t) = file.to_str().and_then(|s| s.strip_prefix(".wh.")) {
+            ensure!(!matches!(t, "" | "." | ".."), "invalid whiteout");
+            name = name.with_file_name(t);
+            node = Node::Whiteout;
+        }
+        self.entries.push((name, node, info));
+        Ok(())
+    }
+
+    pub fn account(&mut self, name: &Path) -> Option<&mut Option<String>> {
+        if name == Path::new("etc/passwd") {
+            Some(&mut self.users)
+        } else if name == Path::new("etc/group") {
+            Some(&mut self.groups)
+        } else {
+            None
+        }
     }
 
     // Called either by the metadata scanner, or by the extractor after
     // unpacking a regular file. In both paths the tar stream is read once.
     fn record<R: Read>(
         &mut self,
-        mut name: PathBuf,
+        name: PathBuf,
         entry: &mut tar::Entry<'_, R>,
         unpacked: Option<&Path>,
+        attrs: crate::metadata::Attributes,
     ) -> Result<()> {
-        let Some(file) = name.file_name() else {
+        let Some(_) = name.file_name() else {
             return Ok(());
         };
         let kind = entry.header().entry_type();
-        let attrs = crate::metadata::pax(entry)?;
-        if !attrs.is_empty() {
-            self.attrs.insert(name.clone(), attrs);
-        }
-        let node = if file == ".wh..wh..opq" {
-            name.pop();
-            Node::Opaque
-        } else if let Some(t) = file.to_str().and_then(|s| s.strip_prefix(".wh.")) {
-            ensure!(!matches!(t, "" | "." | ".."), "invalid whiteout");
-            name = name.with_file_name(t);
-            Node::Whiteout
-        } else if kind.is_symlink() {
+        let node = if kind.is_symlink() {
             Node::Link(entry.link_name()?.context("empty symlink")?.into_owned())
         } else if kind.is_dir() {
             Node::Dir
         } else if let Some(device) = crate::metadata::Device::from_header(entry.header())? {
             Node::Device(device)
         } else {
-            if kind.is_file() && (name == Path::new("etc/passwd") || name == Path::new("etc/group"))
+            if kind.is_file()
+                && let Some(account) = self.account(&name)
             {
                 let mut data = Vec::new();
                 if let Some(path) = unpacked {
                     fs::File::open(path)?
-                        .take(4 * 1024 * 1024)
+                        .take(ACCOUNT_LIMIT)
                         .read_to_end(&mut data)?;
                 } else {
-                    entry
-                        .by_ref()
-                        .take(4 * 1024 * 1024)
-                        .read_to_end(&mut data)?;
+                    entry.by_ref().take(ACCOUNT_LIMIT).read_to_end(&mut data)?;
                 }
-                let value = String::from_utf8_lossy(&data).into_owned();
-                if name == Path::new("etc/passwd") {
-                    self.users = Some(value)
-                } else {
-                    self.groups = Some(value)
-                }
+                *account = Some(String::from_utf8_lossy(&data).into_owned());
             }
             Node::File
         };
-        self.entries
-            .push((name, node, FileInfo::read(entry.header())?));
-        Ok(())
+        let info = FileInfo::read(entry.header())?;
+        self.add(name, node, info, &attrs)
     }
 }
 
@@ -414,6 +485,77 @@ pub fn checked_path(root: &Path, relative: &Path) -> Result<PathBuf> {
     Ok(root.join(relative))
 }
 
+// Each extraction owns its tree. A directory is trusted only until a tar
+// entry replaces it. Invalidate the entire subtree on such a replacement.
+#[derive(Default)]
+struct Directories(HashMap<PathBuf, Option<u64>>);
+
+impl Directories {
+    fn ensure_parent(&mut self, root: &Path, rel: &Path) -> Result<()> {
+        let Some(parent) = rel.parent() else {
+            return Ok(());
+        };
+        if parent.as_os_str().is_empty() || self.0.contains_key(parent) {
+            return Ok(());
+        }
+        let mut dir = PathBuf::new();
+        for part in parent.components() {
+            ensure!(matches!(part, Component::Normal(_)), "invalid tar path");
+            dir.push(part);
+            if self.0.contains_key(&dir) {
+                continue;
+            }
+            let path = root.join(&dir);
+            match fs::symlink_metadata(&path) {
+                Ok(m) => ensure!(
+                    m.is_dir(),
+                    "layer traverses non-directory {}",
+                    dir.display()
+                ),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::create_dir(&path)?,
+                Err(e) => return Err(e.into()),
+            }
+            self.0.insert(dir.clone(), None);
+        }
+        Ok(())
+    }
+
+    fn invalidate(&mut self, rel: &Path) -> bool {
+        if self.0.remove(rel).is_none() {
+            return false;
+        }
+        self.0.retain(|p, _| !p.starts_with(rel));
+        true
+    }
+}
+
+// Match tar-rs, which restores a zero timestamp as one second after the epoch.
+pub(crate) fn restore_time(path: &Path, seconds: u64) -> Result<()> {
+    use nix::sys::{
+        stat::{UtimensatFlags, utimensat},
+        time::TimeSpec,
+    };
+    let time = TimeSpec::new(seconds.max(1) as _, 0);
+    utimensat(
+        nix::fcntl::AT_FDCWD,
+        path,
+        &time,
+        &time,
+        UtimensatFlags::NoFollowSymlink,
+    )?;
+    Ok(())
+}
+
+pub(crate) fn whiteout(path: &Path) -> Result<()> {
+    fs::File::create_new(path)?;
+    xattr::set(path, "user.overlay.whiteout", b"y")?;
+    let parent = path.parent().context("missing whiteout parent")?;
+    if xattr::get(parent, "user.overlay.opaque")?.is_none() {
+        xattr::set(parent, "user.overlay.opaque", b"x")?;
+    }
+    Ok(())
+}
+
 pub fn remove(p: &Path) -> Result<()> {
     match fs::symlink_metadata(p) {
         Ok(m) if m.is_dir() => fs::remove_dir_all(p)?,
@@ -436,6 +578,8 @@ fn layer_reader(store: &Store, desc: &Descriptor, ahead: bool) -> Result<Box<dyn
 #[derive(Clone, Copy, PartialEq)]
 pub enum Extraction {
     Portable,
+    // First layer on a wiped root has no lower files to white out.
+    PodBase,
     Local,
     Windows,
     #[cfg(target_os = "linux")]
@@ -456,28 +600,84 @@ pub fn extract(store: &Store, desc: &Descriptor, root: &Path, mode: Extraction) 
     Ok(())
 }
 
-/// Stage a gzip layer in a private directory while the Docker client receives
-/// it. Even on ENOSPC, drain exactly this frame before accepting more requests.
+/// Stage a layer in a private directory while the parent receives it.
+/// Even on ENOSPC, drain exactly this frame before accepting more requests.
 /// Only publish the index after the parent has verified all compressed bytes.
 #[cfg(target_os = "linux")]
-pub fn stream_gzip(
+pub fn stream_layer(
     store: &Store,
     desc: &Descriptor,
     root: &Path,
     input: &mut impl Read,
 ) -> Result<()> {
     let mut frame = input.by_ref().take(desc.size);
-    let reader = flate2::read::MultiGzDecoder::new(&mut frame);
-    let result = unpack(store, desc, root, Extraction::Overlay, reader);
+    let result = if desc.media_type.ends_with("gzip") {
+        unpack(
+            store,
+            desc,
+            root,
+            Extraction::Overlay,
+            flate2::read::MultiGzDecoder::new(&mut frame),
+        )
+    } else if desc.media_type.ends_with("zstd") {
+        zstd::Decoder::new(&mut frame)
+            .map_err(anyhow::Error::from)
+            .and_then(|reader| unpack(store, desc, root, Extraction::Overlay, reader))
+    } else if desc.media_type.ends_with(".tar") {
+        unpack(store, desc, root, Extraction::Overlay, &mut frame)
+    } else {
+        Err(anyhow::anyhow!(
+            "unsupported layer format {}",
+            desc.media_type
+        ))
+    };
     std::io::copy(&mut frame, &mut std::io::sink())?;
-    ensure!(frame.limit() == 0, "truncated Docker layer");
+    ensure!(frame.limit() == 0, "truncated layer");
     let mut verified = [0];
     input.read_exact(&mut verified)?;
-    ensure!(verified == [1], "unverified Docker layer");
+    ensure!(verified == [1], "unverified layer");
     if let Some(changes) = result? {
         changes.save(&index_path(store, desc)?)?;
     }
     Ok(())
+}
+
+// A single executable in a base layer can exceed 100 MiB. Read full blocks
+// instead of forwarding thousands of short decompressor reads to write(2).
+// Leave replacement semantics, special records and small files to tar-rs.
+fn unpack_large(
+    entry: &mut tar::Entry<'_, impl Read>,
+    path: &Path,
+    buffer: &mut Vec<u8>,
+) -> Result<bool> {
+    use std::{io::Write, os::unix::fs::PermissionsExt};
+    const BLOCK: usize = 128 * 1024;
+    if entry.size() < BLOCK as u64
+        || !entry.header().entry_type().is_file()
+        || entry.path_bytes().ends_with(b"/")
+    {
+        return Ok(false);
+    }
+    let mut file = match fs::File::create_new(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    buffer.resize(BLOCK, 0);
+    let mut remaining = entry.size();
+    while remaining > 0 {
+        let n = remaining.min(BLOCK as u64) as usize;
+        entry.read_exact(&mut buffer[..n])?;
+        file.write_all(&buffer[..n])?;
+        remaining -= n as u64;
+    }
+    if let Ok(seconds) = entry.header().mtime() {
+        restore_time(path, seconds)?;
+    }
+    if let Ok(mode) = entry.header().mode() {
+        file.set_permissions(fs::Permissions::from_mode(mode & 0o7777))?;
+    }
+    Ok(true)
 }
 
 /// A private, flattened seed used only inside the Linux worker. It needs
@@ -494,6 +694,136 @@ fn unpack(
     mode: Extraction,
     reader: impl Read,
 ) -> Result<Option<Changes>> {
+    unpack_filtered(store, desc, root, mode, reader, &[], None)
+}
+
+// An opaque directory or whiteout may cover a mount several levels below it.
+// Never descend through a symlink, including ones from an earlier layer.
+pub(crate) fn remove_filtered(root: &Path, rel: &Path, excluded: &[PathBuf]) -> Result<()> {
+    if excluded.iter().any(|e| rel.starts_with(e)) {
+        return Ok(());
+    }
+    let path = root.join(rel);
+    if !excluded.iter().any(|e| e.starts_with(rel)) {
+        return remove(&path);
+    }
+    match fs::symlink_metadata(&path) {
+        Ok(m) if m.is_dir() => {
+            for child in fs::read_dir(path)? {
+                remove_filtered(root, &rel.join(child?.file_name()), excluded)?;
+            }
+        }
+        Ok(_) => bail!("non-directory above protected path {}", path.display()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub(crate) fn extract_pod(
+    store: &Store,
+    desc: &Descriptor,
+    excluded: &[PathBuf],
+    first: bool,
+) -> Result<()> {
+    let mode = if first {
+        Extraction::PodBase
+    } else {
+        Extraction::Seed
+    };
+    if let Some(changes) = unpack_filtered(
+        store,
+        desc,
+        Path::new("/"),
+        mode,
+        layer_reader(store, desc, true)?,
+        excluded,
+        None,
+    )? {
+        changes.publish(store, desc)?;
+    }
+    Ok(())
+}
+
+// Restore only subtrees touched by discarded layers. Unknown or large
+// rollbacks are cheaper to reconstruct from scratch.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "aarch64", target_arch = "x86_64")
+))]
+pub(crate) fn rollback(
+    store: &Store,
+    image: &Image,
+    common: usize,
+    removed: &[Descriptor],
+    excluded: &[PathBuf],
+) -> Result<bool> {
+    let mut prefix = image.clone();
+    prefix.layers.truncate(common);
+    let catalog = Catalog::load(store, &prefix)?;
+    let mut touched = std::collections::HashSet::new();
+    for d in removed {
+        for (name, _, _) in Changes::scan(store, d)?.entries {
+            let mut path = clean(&name)?;
+            while let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+                && !catalog.is_dir(parent)
+            {
+                path = parent.to_owned();
+            }
+            touched.insert(path);
+        }
+    }
+    let affected = |path: &Path| path.ancestors().any(|a| touched.contains(a));
+    let count = catalog.nodes.keys().filter(|p| affected(p)).count();
+    if count.max(touched.len()) > catalog.nodes.len() / 2 {
+        return Ok(false);
+    }
+    let root = Path::new("/");
+    for path in &touched {
+        if path.ancestors().skip(1).any(|p| touched.contains(p))
+            || excluded.iter().any(|p| path.starts_with(p))
+        {
+            continue;
+        }
+        checked_path(root, path)?;
+        remove_filtered(root, path, excluded)?;
+    }
+    if count > 0 {
+        for d in &prefix.layers {
+            if Changes::scan(store, d)?
+                .entries
+                .iter()
+                .any(|(p, _, _)| affected(p))
+            {
+                unpack_filtered(
+                    store,
+                    d,
+                    root,
+                    Extraction::Seed,
+                    layer_reader(store, d, true)?,
+                    excluded,
+                    Some(&affected),
+                )?;
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn unpack_filtered(
+    store: &Store,
+    desc: &Descriptor,
+    root: &Path,
+    mode: Extraction,
+    reader: impl Read,
+    excluded: &[PathBuf],
+    selected: Option<&dyn Fn(&Path) -> bool>,
+) -> Result<Option<Changes>> {
     let windows = mode == Extraction::Windows;
     #[cfg(target_os = "linux")]
     let overlay = mode == Extraction::Overlay;
@@ -503,12 +833,14 @@ fn unpack(
         mode,
         Extraction::Portable | Extraction::Local | Extraction::Windows
     );
-    let mut changes = (overlay && !index_path(store, desc)?.try_exists()?).then(Changes::default);
+    let first = mode == Extraction::PodBase;
+    let mut changes =
+        ((overlay || first) && !index_path(store, desc)?.try_exists()?).then(Changes::default);
     let mut tar = tar::Archive::new(reader);
     tar.set_preserve_permissions(worker);
 
     tar.set_unpack_xattrs(false);
-    if !overlay {
+    if !overlay && !first {
         // Whiteouts apply only to previous layers, independently of tar order.
         let changes = Changes::scan(store, desc)?;
         let changes = if windows { changes.windows() } else { changes };
@@ -517,23 +849,30 @@ fn unpack(
                 continue;
             }
             let rel = clean(&name)?;
+            if selected.is_some_and(|keep| !keep(&rel))
+                || excluded.iter().any(|e| rel.starts_with(e))
+            {
+                continue;
+            }
             let target = checked_path(root, &rel)?;
             if matches!(node, Node::Opaque) {
                 if !target.is_symlink() && target.is_dir() {
                     for entry in fs::read_dir(target)? {
-                        remove(&entry?.path())?;
+                        remove_filtered(root, &rel.join(entry?.file_name()), excluded)?;
                     }
                 }
             } else {
                 ensure!(!rel.as_os_str().is_empty(), "invalid whiteout");
-                remove(&target)?;
+                remove_filtered(root, &rel, excluded)?;
             }
         }
     }
+    let mut dirs = Directories::default();
+    let mut buffer = Vec::new();
     for entry in tar.entries()? {
         let mut entry = entry?;
         let rel = clean(&entry.path()?)?;
-        if desc.internal_entry(&rel) {
+        if selected.is_some_and(|keep| !keep(&rel)) || desc.internal_entry(&rel) {
             continue;
         }
         let rel = if windows {
@@ -547,24 +886,33 @@ fn unpack(
         let Some(file) = rel.file_name() else {
             continue;
         };
-        let path = checked_path(root, &rel)?;
+        if excluded.iter().any(|e| {
+            rel.starts_with(e) || (!entry.header().entry_type().is_dir() && e.starts_with(&rel))
+        }) {
+            if let Some(changes) = &mut changes {
+                let attrs = crate::metadata::pax(&mut entry)?;
+                changes.record(rel.clone(), &mut entry, None, attrs)?;
+            }
+            crate::cli::status(format_args!(
+                "[flashbake] skipping protected /{}",
+                rel.display()
+            ));
+            continue;
+        }
+        let path = root.join(&rel);
         if let Some(t) = file.to_str().and_then(|s| s.strip_prefix(".wh.")) {
             if let Some(changes) = &mut changes {
-                changes.record(rel.clone(), &mut entry, None)?;
+                let attrs = crate::metadata::pax(&mut entry)?;
+                changes.record(rel.clone(), &mut entry, None, attrs)?;
             }
             if overlay {
+                dirs.ensure_parent(root, &rel)?;
                 let parent = path.parent().unwrap();
-                fs::create_dir_all(parent)?;
                 if t == ".wh..opq" {
                     xattr::set(parent, "user.overlay.opaque", b"y")?;
                 } else {
                     ensure!(!matches!(t, "" | "." | ".."), "invalid whiteout");
-                    let tombstone = parent.join(t);
-                    fs::File::create_new(&tombstone)?;
-                    xattr::set(&tombstone, "user.overlay.whiteout", b"y")?;
-                    if xattr::get(parent, "user.overlay.opaque")?.is_none() {
-                        xattr::set(parent, "user.overlay.opaque", b"x")?;
-                    }
+                    whiteout(&parent.join(t))?;
                 }
             }
             continue;
@@ -584,9 +932,12 @@ fn unpack(
             "unsupported special file {}",
             rel.display()
         );
+        dirs.ensure_parent(root, &rel)?;
+        let replaced_dir = !kind.is_dir() && dirs.invalidate(&rel);
         if kind.is_hard_link() {
             if let Some(changes) = &mut changes {
-                changes.record(rel.clone(), &mut entry, None)?;
+                let attrs = crate::metadata::pax(&mut entry)?;
+                changes.record(rel.clone(), &mut entry, None, attrs)?;
             }
             let source = clean(&entry.link_name()?.context("empty hard link")?)?;
             let source = if windows {
@@ -594,30 +945,28 @@ fn unpack(
             } else {
                 source
             };
+            ensure!(
+                !excluded.iter().any(|e| source.starts_with(e)),
+                "hardlink into protected path"
+            );
             let link = checked_path(root, &source)?;
             ensure!(
                 fs::symlink_metadata(&link)?.is_file(),
                 "hard link target is not a regular file"
             );
-            if let Some(dir) = path.parent() {
-                fs::create_dir_all(dir)?
-            }
             remove(&path)?;
             fs::hard_link(link, path)?;
             continue;
         }
-        if let Ok(m) = fs::symlink_metadata(&path)
-            && (!m.is_dir() || !kind.is_dir())
+        // A fresh overlay tree has no directories outside the set above.
+        // tar creates files with create_new and unlinks duplicate leaves.
+        if replaced_dir {
+            fs::remove_dir_all(&path)?;
+        } else if (!overlay || kind.is_dir())
+            && let Ok(m) = fs::symlink_metadata(&path)
+            && (m.is_dir() != kind.is_dir() || m.is_symlink())
         {
             remove(&path)?;
-        }
-        // This is a private, freshly allocated tree. Paths were normalized and
-        // every ancestor checked above. Hard links have their own bounded path
-        // handling. Avoid canonicalizing the entire cache prefix for every file.
-        if let Some(parent) = path.parent()
-            && !parent.is_dir()
-        {
-            fs::create_dir_all(parent)?;
         }
         let attrs = crate::metadata::pax(&mut entry)?;
         if kind.is_fifo() || kind.is_character_special() || kind.is_block_special() {
@@ -627,7 +976,10 @@ fn unpack(
             // Keep private staging paths accessible until final publication.
             // Catalog retains the original permissions and timestamps.
             fs::create_dir_all(&path)?;
-        } else {
+        } else if (!overlay && excluded.is_empty())
+            || !unpack_large(&mut entry, &path, &mut buffer)
+                .with_context(|| format!("unpacking {}", rel.display()))?
+        {
             entry
                 .unpack(&path)
                 .with_context(|| format!("unpacking {}", rel.display()))?;
@@ -636,14 +988,14 @@ fn unpack(
                 fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
             }
         }
-        if let Some(changes) = &mut changes {
-            changes.record(rel, &mut entry, Some(&path))?;
+        if kind.is_dir() {
+            dirs.0.insert(rel.clone(), entry.header().mtime().ok());
         }
         if worker {
             let uid = u32::try_from(entry.header().uid()?)?;
             let gid = u32::try_from(entry.header().gid()?)?;
             // Most rootfs entries are already owned by namespace root.
-            if uid != 0 || gid != 0 {
+            if uid != 0 || gid != 0 || (!excluded.is_empty() && kind.is_dir()) {
                 std::os::unix::fs::lchown(&path, Some(uid), Some(gid))?;
                 if !kind.is_symlink() && entry.header().mode()? & 0o6000 != 0 {
                     use std::os::unix::fs::PermissionsExt;
@@ -652,10 +1004,22 @@ fn unpack(
             }
         }
         crate::metadata::restore(&path, &attrs, worker)?;
+        if let Some(changes) = &mut changes {
+            changes.record(rel, &mut entry, Some(&path), attrs)?;
+        }
     }
     // The tar end marker can precede the gzip trailer. Surface decompression
     // errors before making a snapshot reusable.
     std::io::copy(&mut tar.into_inner(), &mut std::io::sink())?;
+    // Creating children changes a directory's mtime. Restore only directories
+    // still present after the entire layer (including replacements) is applied.
+    if worker {
+        for (name, mtime) in dirs.0 {
+            if let Some(time) = mtime {
+                restore_time(&root.join(name), time)?;
+            }
+        }
+    }
     Ok(changes)
 }
 
@@ -722,12 +1086,52 @@ pub fn with_stage_file<T>(
     path: &Path,
     copy: impl FnOnce(&tar::Header, &crate::metadata::Attributes, &mut dyn Read) -> Result<T>,
 ) -> Result<Option<T>> {
+    if layer.media_type.ends_with(".tar") {
+        use std::io::{Seek, SeekFrom};
+        let mut file = fs::File::open(store.path(layer)?)?;
+        // Offsets are hints. Validate the real header, type and full path.
+        // Old indexes have no offsets and still skip payloads via seek.
+        if index_path(store, layer)?.is_file() {
+            let changes = Changes::scan(store, layer)?;
+            match changes.entries.iter().find(|(p, ..)| p == path) {
+                Some((_, Node::FileAt(offset), ..)) if *offset < layer.size => {
+                    file.seek(SeekFrom::Start(*offset))?;
+                    let mut archive = tar::Archive::new(&mut file);
+                    if let Some(Ok(mut entry)) = archive.entries()?.next()
+                        && entry.header().entry_type().is_file()
+                        && clean(&entry.path()?)? == path
+                    {
+                        let header = entry.header().clone();
+                        let attrs = crate::metadata::pax(&mut entry)?;
+                        return Ok(Some(copy(&header, &attrs, &mut entry)?));
+                    }
+                    file.rewind()?;
+                }
+                Some((_, Node::File | Node::FileAt(_), ..)) => {}
+                _ => return Ok(None),
+            }
+        }
+        let mut archive = tar::Archive::new(file);
+        for entry in archive.entries_with_seek()? {
+            let mut entry = entry?;
+            let name = clean(&entry.path()?)?;
+            if layer.internal_entry(&name) {
+                continue;
+            }
+            if entry.header().entry_type().is_file() && name == path {
+                let header = entry.header().clone();
+                let attrs = crate::metadata::pax(&mut entry)?;
+                return Ok(Some(copy(&header, &attrs, &mut entry)?));
+            }
+        }
+        return Ok(None);
+    }
     let index = index_path(store, layer)?;
     let mut changes = if index.try_exists()? {
         if !Changes::scan(store, layer)?
             .entries
             .iter()
-            .any(|(p, n, ..)| p == path && matches!(n, Node::File))
+            .any(|(p, n, ..)| p == path && matches!(n, Node::File | Node::FileAt(_)))
         {
             return Ok(None);
         }
@@ -750,7 +1154,8 @@ pub fn with_stage_file<T>(
             break;
         }
         if let Some(changes) = &mut changes {
-            changes.record(name, &mut entry, None)?;
+            let attrs = crate::metadata::pax(&mut entry)?;
+            changes.record(name, &mut entry, None, attrs)?;
         }
     }
     // A gzip checksum error must not publish a reusable COPY cache entry.
@@ -792,7 +1197,7 @@ pub fn stage_files(store: &Store, image: &Image, sources: &[String]) -> Result<T
                 if matches!(node, Node::Dir) {
                     return stage_directories(store, image, &roots);
                 }
-                if !matches!(node, Node::File) {
+                if !matches!(node, Node::File | Node::FileAt(_)) {
                     return flattened(store, image);
                 }
                 take.insert(p.clone());
@@ -832,20 +1237,22 @@ pub fn stage_files(store: &Store, image: &Image, sources: &[String]) -> Result<T
 /// Overlap decompression of large layers and metadata-heavy filesystem writes.
 /// Backpressure bounds in-flight data even when a layer expands to gigabytes.
 struct ReadAhead {
-    blocks: std::sync::mpsc::Receiver<std::io::Result<Vec<u8>>>,
-    current: std::io::Cursor<Vec<u8>>,
+    blocks: std::sync::mpsc::Receiver<std::io::Result<(Vec<u8>, usize)>>,
+    spare: std::sync::mpsc::SyncSender<Vec<u8>>,
+    current: Vec<u8>,
+    filled: std::ops::Range<usize>,
     eof: bool,
 }
 impl ReadAhead {
     fn new(mut reader: Box<dyn Read + Send>) -> Self {
-        let (send, blocks) = std::sync::mpsc::sync_channel(48);
+        let (send, blocks) = std::sync::mpsc::sync_channel(8);
+        let (spare, recycle) = std::sync::mpsc::sync_channel(8);
         std::thread::spawn(move || {
             loop {
-                let mut buf = vec![0u8; 128 * 1024];
+                let mut buf = recycle.try_recv().unwrap_or_else(|_| vec![0u8; 128 * 1024]);
                 match reader.read(&mut buf) {
                     Ok(n) => {
-                        buf.truncate(n);
-                        if send.send(Ok(buf)).is_err() || n == 0 {
+                        if send.send(Ok((buf, n))).is_err() || n == 0 {
                             break;
                         }
                     }
@@ -858,7 +1265,9 @@ impl ReadAhead {
         });
         Self {
             blocks,
-            current: std::io::Cursor::default(),
+            spare,
+            current: Vec::new(),
+            filled: 0..0,
             eof: false,
         }
     }
@@ -868,12 +1277,18 @@ impl Read for ReadAhead {
         if self.eof || buf.is_empty() {
             return Ok(0);
         }
-        if self.current.position() as usize == self.current.get_ref().len() {
-            self.current =
-                std::io::Cursor::new(self.blocks.recv().map_err(std::io::Error::other)??);
-            self.eof = self.current.get_ref().is_empty();
+        if self.filled.is_empty() {
+            if !self.current.is_empty() {
+                let _ = self.spare.try_send(std::mem::take(&mut self.current));
+            }
+            let (block, n) = self.blocks.recv().map_err(std::io::Error::other)??;
+            self.current = block;
+            self.filled = 0..n;
+            self.eof = n == 0;
         }
-        self.current.read(buf)
+        let n = (&self.current[self.filled.clone()]).read(buf)?;
+        self.filled.start += n;
+        Ok(n)
     }
 }
 
@@ -991,4 +1406,123 @@ fn unpack_tar(input: impl Read, root: &Path, publish: bool) -> Result<Catalog> {
         }
     }
     Ok(catalog)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    fn test_store(root: &Path) -> Store {
+        Store::locked_in(root, false).unwrap()
+    }
+
+    #[test]
+    fn legacy_and_compact_indexes_agree() {
+        let info = r#"{"uid":0,"gid":0,"mode":493,"mtime":0}"#;
+        let data = format!(
+            r#"{{"entries":[["etc","Dir",{info}],["etc/a",{{"Link":"b"}},{info}],["etc/b","File",{info}],["old","Whiteout",{info}],["dir","Opaque",{info}]],"users":"user","groups":null,"attrs":{{}}}}"#
+        );
+        let old = Changes::decode(data.as_bytes()).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("index");
+        old.save(&path).unwrap();
+        let bytes = fs::read(path).unwrap();
+        assert!(bytes.starts_with(Changes::MAGIC) && bytes.len() < data.len());
+        let new = Changes::decode(&bytes).unwrap();
+        assert_eq!(new.entries, old.entries);
+        assert_eq!(new.users, old.users);
+        assert!(Changes::decode(&bytes[..bytes.len() - 1]).is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn large_file_extraction_checks_size_modes_and_replaced_symlinks() {
+        use std::os::unix::fs::MetadataExt;
+        let temp = tempfile::tempdir().unwrap();
+        let store = test_store(temp.path());
+        let d = Descriptor {
+            digest: format!("sha256:{}", "0".repeat(64)),
+            media_type: crate::store::LAYER.into(),
+            size: 0,
+            extra: Default::default(),
+        };
+        let outside = temp.path().join("outside");
+        fs::write(&outside, "unchanged").unwrap();
+        let mut archive = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_uid(0);
+        h.set_gid(0);
+        h.set_mode(0o751);
+        h.set_mtime(712);
+        let mut link = h.clone();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        archive.append_link(&mut link, "alias", &outside).unwrap();
+        let data = vec![47; 256 * 1024 + 19];
+        h.set_size(data.len() as u64);
+        for name in ["file", "alias"] {
+            archive.append_data(&mut h, name, data.as_slice()).unwrap();
+        }
+        let tar = archive.into_inner().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        unpack(&store, &d, out.path(), Extraction::Overlay, tar.as_slice()).unwrap();
+        for name in ["file", "alias"] {
+            let path = out.path().join(name);
+            let meta = fs::symlink_metadata(&path).unwrap();
+            assert!(meta.is_file());
+            assert_eq!(meta.mode() & 0o777, 0o751);
+            assert_eq!(meta.mtime(), 712);
+            assert_eq!(fs::read(path).unwrap(), data);
+        }
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "unchanged");
+        let truncated = tempfile::tempdir().unwrap();
+        assert!(
+            unpack(
+                &store,
+                &d,
+                truncated.path(),
+                Extraction::Overlay,
+                &tar[..160 * 1024]
+            )
+            .is_err()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn replacing_an_ancestor_invalidates_all_cached_descendants() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = test_store(temp.path());
+        let root = tempfile::tempdir().unwrap();
+        let d = Descriptor {
+            digest: format!("sha256:{}", "0".repeat(64)),
+            media_type: crate::store::LAYER.into(),
+            size: 0,
+            extra: Default::default(),
+        };
+        let outside = tempfile::tempdir().unwrap();
+        fs::create_dir(outside.path().join("child")).unwrap();
+        let mut archive = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(0);
+        h.set_mode(0o644);
+        h.set_mtime(1);
+        h.set_uid(0);
+        h.set_gid(0);
+        archive
+            .append_data(&mut h, "a/child/first", std::io::empty())
+            .unwrap();
+        let mut link = h.clone();
+        link.set_entry_type(tar::EntryType::Symlink);
+        archive.append_link(&mut link, "a", outside.path()).unwrap();
+        archive
+            .append_data(&mut h, "a/child/escaped", std::io::empty())
+            .unwrap();
+        let bytes = archive.into_inner().unwrap();
+        let result = unpack(&store, &d, root.path(), Extraction::Overlay, &bytes[..]);
+        assert!(result.is_err());
+        assert!(root.path().join("a").is_symlink());
+        assert!(!outside.path().join("child/escaped").exists());
+    }
 }

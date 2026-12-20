@@ -115,6 +115,7 @@ pub fn prune(all: bool, dry_run: bool) -> Result<()> {
         "work",
         "sources",
         "http",
+        "context",
     ] {
         garbage.extend(children(&store.root.join(dir))?);
     }

@@ -2,6 +2,7 @@ use crate::{
     bundle::Bundle,
     platform::Platform,
     registry_config::{self, Registry},
+    runtime::transfer::Transfer,
     store::{
         DOCKER_LIST, DOCKER_MANIFEST, Descriptor, INDEX, Image, MANIFEST, Store, atomic, hash, key,
     },
@@ -13,7 +14,10 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    sync::{Mutex, mpsc},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 // The reference crate compiles a large Unicode regex once per process. Accept
@@ -147,7 +151,7 @@ pub fn fetch(
     Ok(())
 }
 
-fn record_source(store: &Store, reference: &Reference, desc: &Descriptor) -> Result<()> {
+pub(crate) fn record_source(store: &Store, reference: &Reference, desc: &Descriptor) -> Result<()> {
     let dir = store.root.join("sources").join(hash(reference.registry()));
     fs::create_dir_all(&dir)?;
     atomic(
@@ -156,12 +160,12 @@ fn record_source(store: &Store, reference: &Reference, desc: &Descriptor) -> Res
     )
 }
 
-// The manifest owns the order. The queue only carries references to verified
-// blobs, so a slow layer never holds up a subsequent download or extraction.
+// The manifest owns the order. Download and extract each missing layer in
+// parallel through independent streams to the same worker namespace.
 fn transfer(
     store: &Store,
     layers: &[Descriptor],
-    fetch: impl Fn(usize) -> Result<()> + Sync,
+    fetch: impl Fn(usize, bool, &mut Option<Transfer>) -> Result<()> + Sync,
     unpack: Option<&crate::runtime::Executor>,
 ) -> Result<()> {
     let mut seen = HashMap::new();
@@ -174,46 +178,42 @@ fn transfer(
                 layer.digest
             );
         } else {
-            jobs.push(i);
+            let present = store.has(layer)?;
+            if present
+                && unpack.is_none_or(|_| {
+                    layer
+                        .snapshot_id()
+                        .is_ok_and(|id| store.root.join("snapshots").join(id).is_dir())
+                })
+            {
+                continue;
+            }
+            jobs.push((i, !present));
         }
     }
     let count = jobs.len().min(4);
+    if count == 0 {
+        return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    let streams = match unpack {
+        Some(executor) => executor.transfers(store, count, false)?,
+        None => Vec::new(),
+    };
+    #[cfg(not(target_os = "linux"))]
+    let streams = Vec::<Transfer>::new();
     let pending = Mutex::new(jobs.into_iter());
-    std::thread::scope(|scope| {
-        let (send, ready) = mpsc::channel();
-        for _ in 0..count {
-            let send = send.clone();
-            let pending = &pending;
-            let fetch = &fetch;
-            scope.spawn(move || {
-                loop {
-                    let Some(i) = pending.lock().unwrap().next() else {
-                        break;
-                    };
-                    let result = fetch(i)
-                        .with_context(|| format!("fetching {}", layers[i].digest))
-                        .map(|()| &layers[i]);
-                    if result.is_err() {
-                        // Allow in-flight requests to finish, but start no new ones.
-                        *pending.lock().unwrap() = Vec::new().into_iter();
-                    }
-                    if send.send(result).is_err() {
-                        break;
-                    }
-                }
-            });
+    let mut streams = streams.into_iter();
+    let workers = (0..count).map(|_| streams.next());
+    crate::parallel::try_for_each(workers, count, |mut stream| {
+        loop {
+            let Some((i, missing)) = pending.lock().unwrap().next() else {
+                return Ok(());
+            };
+            fetch(i, missing, &mut stream)
+                .with_context(|| format!("fetching {}", layers[i].digest))
+                .inspect_err(|_| *pending.lock().unwrap() = Vec::new().into_iter())?;
         }
-        drop(send);
-        #[cfg(target_os = "linux")]
-        if let Some(executor) = unpack {
-            return executor.unpack_layers(store, ready.into_iter());
-        }
-        #[cfg(not(target_os = "linux"))]
-        let _ = (store, unpack);
-        for layer in ready {
-            layer?;
-        }
-        Ok(())
     })
 }
 
@@ -332,12 +332,50 @@ fn download(
         },
     )?;
     let (item, image) = selected.with_context(|| format!("no manifest for {platform}"))?;
-    transfer(
-        store,
-        &image.layers,
-        |i| fetch(store, &registry, reference, &image.layers[i]),
-        unpack,
-    )?;
+    if store.lazy_push
+        && unpack.is_none()
+        && !image.windows()
+        && image.config["config"]["OnBuild"]
+            .as_array()
+            .is_none_or(Vec::is_empty)
+    {
+        for d in &image.layers {
+            store.remote(d, reference);
+        }
+    } else {
+        let fallback_unpack = AtomicBool::new(false);
+        transfer(
+            store,
+            &image.layers,
+            |i, missing, stream| {
+                let layer = &image.layers[i];
+                if let Some(s) = stream.as_mut() {
+                    let d: OciDescriptor = serde_json::from_value(serde_json::to_value(layer)?)?;
+                    match s.fetch(store, layer, missing, |out| {
+                        registry.client.pull_blob(reference, &d, out)?;
+                        Ok(())
+                    }) {
+                        Ok(()) => return Ok(()),
+                        Err(e) if registry_config::is_transient(&e) => {
+                            // A transient mid-stream error leaves the stream desynchronized.
+                            // Drop it and finish via the standard retrying download path.
+                            *stream = None;
+                            fallback_unpack.store(true, Ordering::Relaxed);
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+                fetch(store, &registry, reference, layer)
+            },
+            unpack,
+        )?;
+        #[cfg(target_os = "linux")]
+        if fallback_unpack.load(Ordering::Relaxed)
+            && let Some(executor) = unpack
+        {
+            executor.unpack(store, &image)?;
+        }
+    }
     for d in std::iter::once(&item.config).chain(&item.layers) {
         record_source(store, reference, d)?;
     }
@@ -468,13 +506,7 @@ pub fn base(
         );
         let mut failure = None;
         for source in registry_config::sources(&reference)? {
-            match download(
-                store,
-                &source,
-                platform,
-                if docker_source { None } else { prefetch },
-                &path,
-            ) {
+            match download(store, &source, platform, prefetch, &path) {
                 Ok(image) => return Ok(image),
                 Err(err) => failure = Some(err),
             }
@@ -504,40 +536,48 @@ pub fn push(store: &Store, name: &str, bundle: &Bundle, by_digest: bool) -> Resu
     let client = &registry.client;
     registry.retry(|| Ok(client.auth(&image, &registry.auth, RegistryOperation::Push)?))?;
     let mut seen = HashSet::new();
+    let mut blobs = Vec::new();
     for manifest in &bundle.manifests {
         for d in std::iter::once(&manifest.config).chain(&manifest.layers) {
-            if !seen.insert(d.digest.clone()) {
-                continue;
+            if seen.insert(d.digest.clone()) {
+                blobs.push(d);
             }
-            if !registry.retry(|| Ok(client.blob_exists(&image, &d.digest)?))? {
-                let origin = store
-                    .root
-                    .join("sources")
-                    .join(hash(image.registry()))
-                    .join(crate::store::hex_digest(&d.digest)?);
-                let mounted = fs::read_to_string(origin)
-                    .ok()
-                    .filter(|repo| repo != image.repository())
-                    .is_some_and(|repo| {
-                        let source =
-                            Reference::with_digest(image.registry().into(), repo, d.digest.clone());
-                        client.mount_blob(&image, &source, &d.digest).is_ok()
-                    });
-                if !mounted {
-                    registry.retry(|| {
-                        client.push_blob_from_read(
-                            &image,
-                            fs::File::open(store.path(d)?)?,
-                            &d.digest,
-                            Some(d.size),
-                        )?;
-                        Ok(())
-                    })?;
-                }
-            }
-            record_source(store, &image, d)?;
         }
     }
+    blobs.sort_by_key(|d| std::cmp::Reverse(d.size));
+    crate::parallel::try_for_each(blobs.into_iter(), 4, |d| {
+        if !registry.retry(|| Ok(client.blob_exists(&image, &d.digest)?))? {
+            let origin = store
+                .root
+                .join("sources")
+                .join(hash(image.registry()))
+                .join(crate::store::hex_digest(&d.digest)?);
+            let mounted = fs::read_to_string(origin)
+                .ok()
+                .filter(|repo| repo != image.repository())
+                .is_some_and(|repo| {
+                    let source =
+                        Reference::with_digest(image.registry().into(), repo, d.digest.clone());
+                    client.mount_blob(&image, &source, &d.digest).is_ok()
+                });
+            if !mounted {
+                registry.retry(|| {
+                    client.push_blob_from_read(
+                        &image,
+                        fs::File::open(store.path(d)?)?,
+                        &d.digest,
+                        Some(d.size),
+                    )?;
+                    Ok(())
+                })?;
+            }
+        }
+        record_source(store, &image, d)?;
+        if !store.has(d)? {
+            store.remote(d, &image);
+        }
+        Ok(())
+    })?;
     for d in bundle
         .manifests
         .iter()

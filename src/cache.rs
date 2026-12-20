@@ -27,6 +27,7 @@ type Options = BTreeMap<String, String>;
 /// stay ephemeral until a matching step actually consumes one.
 #[derive(Clone, Default)]
 pub struct Steps {
+    pub(crate) catalogs: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     imports: Arc<Mutex<Map>>,
     used: Arc<Mutex<Map>>,
 }
@@ -46,8 +47,84 @@ impl Steps {
 struct Record {
     layer: usize,
     diff_id: String,
+    // Bind both digests to the step. Older records still take the
+    // download-and-verify path. A registry cache must be trusted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    binding: Option<String>,
+}
+impl Record {
+    fn new(index: usize, id: &str, layer: &Layer) -> Result<Self> {
+        Ok(Self {
+            layer: index,
+            diff_id: layer.diff_id.clone(),
+            binding: Some(Self::binding(id, &layer.blob, &layer.diff_id)?),
+        })
+    }
+    fn binding(id: &str, d: &Descriptor, diff: &str) -> Result<String> {
+        store::key(("cache-layer-v1", id, &d.digest, d.size, diff))
+    }
 }
 type Records = BTreeMap<String, Record>;
+
+// A trusted cache can carry the same per-layer metadata used by Catalog
+// locally. This is a separate blob, never an image layer or an inline record.
+const CATALOG: &str = "application/vnd.flashbake.catalog.v1+msgpack+gzip";
+const INDEX_LIMIT: u64 = 64 << 20;
+type Catalogs = BTreeMap<String, Vec<u8>>;
+
+fn export_catalog(store: &Store, images: &[Image]) -> Result<Option<Descriptor>> {
+    use std::io::Write;
+    let imported = store.steps.catalogs.lock().unwrap();
+    let mut indexes = Catalogs::new();
+    let mut remaining = INDEX_LIMIT as usize;
+    for d in images.iter().flat_map(|image| &image.layers) {
+        let id = d.snapshot_id()?;
+        if indexes.contains_key(&id) {
+            continue;
+        }
+        let path = crate::rootfs::index_path(store, d)?;
+        let bytes = std::fs::metadata(&path)
+            .ok()
+            .filter(|m| m.len() <= remaining as u64)
+            .and_then(|_| std::fs::read(path).ok())
+            .or_else(|| imported.get(&id).cloned());
+        if let Some(data) = bytes
+            && data.len() <= remaining
+        {
+            remaining -= data.len();
+            indexes.insert(id, data);
+        }
+    }
+    drop(imported);
+    if indexes.is_empty() {
+        return Ok(None);
+    }
+    let raw = rmp_serde::to_vec(&indexes)?;
+    if raw.len() > INDEX_LIMIT as usize {
+        return Ok(None);
+    }
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(&raw)?;
+    Ok(Some(store.put(CATALOG, &gzip.finish()?)?))
+}
+
+fn import_catalog(
+    store: &Store,
+    d: &Descriptor,
+    fetch: &impl Fn(&Descriptor) -> Result<()>,
+) -> Result<()> {
+    ensure!(d.size <= MAX_METADATA, "oversized catalog");
+    fetch(d)?;
+    let data = store.read(d)?;
+    let mut raw = Vec::new();
+    flate2::read::GzDecoder::new(data.as_slice())
+        .take(INDEX_LIMIT + 1)
+        .read_to_end(&mut raw)?;
+    ensure!(raw.len() <= INDEX_LIMIT as usize, "oversized catalog");
+    let indexes: Catalogs = rmp_serde::from_slice(&raw)?;
+    store.steps.catalogs.lock().unwrap().extend(indexes);
+    Ok(())
+}
 
 enum Destination {
     Inline,
@@ -139,15 +216,15 @@ impl Endpoint {
                 ensure!(desc.size <= MAX_METADATA, "oversized cache manifest");
                 fetch(&desc)?;
                 let body: Value = serde_json::from_slice(&store.read(&desc)?)?;
-                read_records(store, &body, &fetch)
+                read_records(store, &body, None, &fetch)
             }
             Destination::Registry(name) => {
                 if let Some(group) = store.local(name)? {
                     let mut items = Map::new();
                     for image in group.images() {
                         let body: Value = serde_json::from_slice(&store.read(&image.manifest)?)?;
-                        items.extend(read_records(store, &body, &|d| {
-                            ensure!(store.has(d)?, "missing inline cache layer");
+                        items.extend(read_records(store, &body, None, &|d| {
+                            ensure!(store.path(d)?.is_file(), "missing inline cache layer");
                             Ok(())
                         })?);
                     }
@@ -188,13 +265,13 @@ impl Endpoint {
                 layers.push(layer.blob.clone());
                 layers.len() - 1
             });
-            records.insert(
-                id.clone(),
-                Record {
-                    layer: n,
-                    diff_id: layer.diff_id.clone(),
-                },
-            );
+            records.insert(id.clone(), Record::new(n, id, layer)?);
+        }
+        if store.lazy_push
+            && matches!(self.dest, Destination::Registry(_))
+            && let Some(index) = export_catalog(store, images)?
+        {
+            layers.push(index);
         }
         let config = store.put(CONFIG, &serde_json::to_vec(&records)?)?;
         let body =
@@ -233,7 +310,12 @@ fn from_registry(store: &Store, reference: &oci_client::Reference) -> Result<Map
     let fetch = |d: &Descriptor| registry::fetch(store, &registry, reference, d);
     let mut items = Map::new();
     registry::walk(&registry, reference, root, None, |body, _, _| {
-        items.extend(read_records(store, body, &fetch)?);
+        items.extend(read_records(
+            store,
+            body,
+            store.lazy_push.then_some(reference),
+            &fetch,
+        )?);
         Ok(false)
     })?;
     Ok(items)
@@ -242,6 +324,7 @@ fn from_registry(store: &Store, reference: &oci_client::Reference) -> Result<Map
 fn read_records(
     store: &Store,
     body: &Value,
+    remote: Option<&oci_client::Reference>,
     fetch: &impl Fn(&Descriptor) -> Result<()>,
 ) -> Result<Map> {
     ensure!(body["schemaVersion"] == 2, "invalid cache manifest version");
@@ -257,6 +340,14 @@ fn read_records(
         return Ok(Map::new());
     };
     let layers: Vec<Descriptor> = serde_json::from_value(body["layers"].clone())?;
+    if remote.is_some()
+        && config.media_type == CONFIG
+        && std::env::var("FLASHBAKE_COPY_STRICT").as_deref() != Ok("1")
+        && let Some(d) = layers.iter().find(|d| d.media_type == CATALOG)
+    {
+        // Missing, old or corrupt optional metadata just costs a layer scan.
+        let _ = import_catalog(store, d, fetch);
+    }
     let mut digests = BTreeMap::new();
     let mut items = Map::new();
     for (id, record) in records {
@@ -272,11 +363,25 @@ fn read_records(
             .context("invalid cache layer index")?;
         hex_digest(&d.digest)?;
         hex_digest(&record.diff_id)?;
+        if remote.is_some() && record.binding.is_some() {
+            ensure!(
+                record.binding.as_ref() == Some(&Record::binding(&id, d, &record.diff_id)?),
+                "invalid registry cache binding"
+            );
+        }
         if let std::collections::btree_map::Entry::Vacant(slot) = digests.entry(record.layer) {
-            fetch(d)?;
-            let mut writer = DigestWriter::new(io::sink());
-            io::copy(&mut store.reader(d)?, &mut writer)?;
-            slot.insert(writer.digest());
+            if let Some(source) = remote
+                && record.binding.is_some()
+            {
+                registry::record_source(store, source, d)?;
+                store.remote(d, source);
+                slot.insert(record.diff_id.clone());
+            } else {
+                fetch(d)?;
+                let mut writer = DigestWriter::new(io::sink());
+                io::copy(&mut store.reader(d)?, &mut writer)?;
+                slot.insert(writer.digest());
+            }
         }
         ensure!(
             digests[&record.layer] == record.diff_id,
@@ -362,13 +467,7 @@ impl Plan {
                         .iter()
                         .position(|d| d.digest == layer.blob.digest)
                     {
-                        records.insert(
-                            id.clone(),
-                            Record {
-                                layer: index,
-                                diff_id: layer.diff_id.clone(),
-                            },
-                        );
+                        records.insert(id.clone(), Record::new(index, id, layer)?);
                     }
                 }
                 image.config[INLINE] = json!(records);
@@ -382,7 +481,13 @@ impl Plan {
 /// An inline record for the original bytes would be unusable and misleading.
 pub fn retain_inline(image: &mut Image) {
     if let Some(Value::Object(mut records)) = image.config.get_mut(INLINE).map(Value::take) {
-        records.retain(|_, r| {
+        records.retain(|id, r| {
+            if let Some(i) = r["layer"].as_u64()
+                && let Some(d) = image.layers.get(i as usize)
+                && let Some(diff) = r["diff_id"].as_str()
+            {
+                r["binding"] = json!(Record::binding(id, d, diff).ok());
+            }
             r["layer"]
                 .as_u64()
                 .is_some_and(|idx| image.config["rootfs"]["diff_ids"][idx as usize] == r["diff_id"])

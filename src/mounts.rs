@@ -45,7 +45,7 @@ pub struct Mount {
     pub seed: Option<Vec<Descriptor>>,
 }
 
-fn target(raw: &str, cwd: &str) -> Result<String> {
+pub(crate) fn target(raw: &str, cwd: &str) -> Result<String> {
     ensure!(!raw.is_empty(), "mount requires target");
     let path = clean(Path::new(raw))?;
     let absolute = absolute(cwd, raw)?;
@@ -305,7 +305,7 @@ impl Inputs {
 }
 
 #[cfg(target_os = "linux")]
-mod linux;
+pub(crate) mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::attach;
 

@@ -14,6 +14,7 @@ mod gc;
 mod metadata;
 mod mounts;
 mod output;
+mod parallel;
 mod permissions;
 mod platform;
 mod registry;
@@ -56,6 +57,13 @@ fn main() -> Result<()> {
 
 fn run() -> Result<()> {
     let mut args: Vec<_> = env::args().collect();
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    if args.get(1).is_some_and(|s| s == "__pod_run") {
+        return runtime::pod::supervise(&args[2..]);
+    }
     let shim = Path::new(&args[0])
         .file_name()
         .is_some_and(|s| s == "docker");
@@ -98,6 +106,10 @@ fn run() -> Result<()> {
                     .any(|p| p[0] == "--progress" && p[1] == "rawjson"),
         );
     }
+    runtime::validate_runtime()?;
+    if build {
+        runtime::select()?;
+    }
     if build && engine == "buildkit" {
         return compat::build(&args[2..], "FLASHBAKE_ENGINE=buildkit", None);
     }
@@ -131,7 +143,7 @@ fn run() -> Result<()> {
                 Some(opts.platform.join(","))
             };
             let raw = &args[2..];
-            let store = Store::open()?;
+            let mut store = Store::open()?;
             let inputs = sources::Inputs::prepare(&store, &mut opts)?;
             let input = inputs.stdin();
             let text = fs::read_to_string(&inputs.file)
@@ -150,6 +162,14 @@ fn run() -> Result<()> {
             if let Some(reason) = frontend::compatibility(&dockerfile, &opts) {
                 return compat::build(raw, reason, input);
             }
+            store.registry_push = !opts.docker_source
+                && !cli::offline()
+                && (opts.push || opts.exports()?.iter().any(|e| e.push));
+            store.lazy_push = store.registry_push
+                && !dockerfile
+                    .instructions
+                    .iter()
+                    .any(|op| matches!(op, parse_dockerfile::Instruction::Run(_)));
             let ignore = context::Ignore::load(&opts.context, &inputs.file)?;
             let files = context::ContextFiles {
                 root: &opts.context,
@@ -168,6 +188,13 @@ fn run() -> Result<()> {
             let platforms = Platform::list(platform.as_deref())?;
             resources::Resources::parse(&opts, "sandbox", &[])?;
             mounts::Inputs::load(&opts, &[])?;
+            #[cfg(all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ))]
+            if runtime::use_pod() {
+                runtime::pod::configure(&opts, &store, platforms.len())?;
+            }
             let cache = cache::Plan::prepare(&store, &opts)?;
             let mut images =
                 match frontend::build(files, &opts, &dockerfile, &inputs, &platforms, text) {
@@ -195,9 +222,16 @@ fn run() -> Result<()> {
                 "pull --unpack requires Linux images on a Linux host"
             );
             let store = Store::open()?;
+            ensure!(
+                !unpack || !runtime::use_pod(),
+                "pull --unpack requires the crun runtime"
+            );
             let executor = runtime::Executor::default();
             for platform in platforms {
-                let unpack = cfg!(target_os = "linux") && platform.os == "linux" && !no_unpack;
+                let unpack = cfg!(target_os = "linux")
+                    && platform.os == "linux"
+                    && !no_unpack
+                    && !runtime::use_pod();
                 let base = registry::base(
                     &store,
                     &image,
@@ -299,16 +333,19 @@ fn run() -> Result<()> {
                 };
                 groups.push(bundle::Named { bundle, names });
             }
-            output::write_to(output.as_deref().unwrap_or(Path::new("-")), |out| {
-                output::archive(&store, &groups, true, 0, out)
-            })?;
+            output::Archive::new(&groups, true)?
+                .save(&store, output.as_deref().unwrap_or(Path::new("-")))?;
         }
         #[cfg(target_os = "linux")]
         Action::Worker => runtime::remote::serve()?,
         #[cfg(target_os = "linux")]
-        Action::Run { dir, raw_json } => {
+        Action::Run {
+            dir,
+            raw_json,
+            workers,
+        } => {
             cli::set_raw_json(raw_json);
-            runtime::worker(&dir)?;
+            runtime::worker(&dir, workers)?;
         }
     }
     Ok(())

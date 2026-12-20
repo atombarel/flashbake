@@ -251,13 +251,29 @@ impl Store {
         let index: Value = serde_json::from_slice(&fs::read(path)?)?;
         let root = serde_json::from_value(index["manifests"][0].clone())
             .context("invalid image reference")?;
-        Ok(Some(Bundle::read(self, root)?))
+        let bundle = Bundle::read(self, root)?;
+        if let Some(remote) = index["io.flashbake.remote"].as_object() {
+            for d in bundle.blobs() {
+                if let Some(source) = remote.get(&d.digest).and_then(Value::as_str) {
+                    self.remote(d, &crate::registry::reference(source)?);
+                }
+            }
+        }
+        Ok(Some(bundle))
     }
 
     fn tag(&self, name: &str, bundle: &Bundle) -> Result<()> {
         let dir = self.root.join("images").join(hash(name));
         fs::create_dir_all(dir.join("blobs/sha256"))?;
+        let mut remote = BTreeMap::new();
         for d in bundle.blobs() {
+            if self.registry_push
+                && !self.has(d)?
+                && let Some(source) = self.origin(d)
+            {
+                remote.insert(&d.digest, source);
+                continue;
+            }
             let dest = dir.join(d.path()?);
             if let Err(e) = fs::hard_link(self.path(d)?, dest)
                 && e.kind() != io::ErrorKind::AlreadyExists
@@ -268,9 +284,10 @@ impl Store {
         if !dir.join("oci-layout").exists() {
             atomic(&dir.join("oci-layout"), LAYOUT)?;
         }
-        atomic(
-            &dir.join("index.json"),
-            &layout(bundle.root.named(&[name.to_owned()]))?,
-        )
+        let mut index = json!({"schemaVersion":2,"mediaType":INDEX,"manifests":bundle.root.named(&[name.to_owned()])});
+        if !remote.is_empty() {
+            index["io.flashbake.remote"] = json!(remote);
+        }
+        atomic(&dir.join("index.json"), &serde_json::to_vec(&index)?)
     }
 }

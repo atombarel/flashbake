@@ -158,6 +158,10 @@ fn tags(args: &[String]) -> Result<Vec<String>> {
 
 pub fn build(args: &[String], reason: &str, stdin: Option<&Path>) -> Result<()> {
     ensure!(
+        !crate::runtime::use_pod(),
+        "{reason} is unsupported in pod mode"
+    );
+    ensure!(
         !cli::offline(),
         "offline mode cannot use the compatibility engine ({reason})"
     );

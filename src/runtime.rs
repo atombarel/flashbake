@@ -1,8 +1,18 @@
-//! Execute cache misses in a private Linux mount namespace. The builder never
-//! evaluates a Dockerfile command with a host shell.
+//! Native RUN selection and execution.
 #[cfg(target_os = "linux")]
 mod devices;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub(crate) mod pod;
 pub mod remote;
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+pub(crate) mod snapshot;
+pub(crate) mod transfer;
 use crate::store::{Image, Layer, Store, key};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -10,11 +20,100 @@ use std::collections::BTreeMap;
 
 pub const SCRIPT: &str = "/dev/.flashbake-script";
 
+pub fn use_pod() -> bool {
+    std::env::var("FLASHBAKE_RUNTIME").as_deref() == Ok("pod") || selected() == Some("pod")
+}
+
+fn selected() -> Option<&'static str> {
+    SELECTED.get().copied()
+}
+static SELECTED: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
+
+pub fn select() -> Result<()> {
+    let requested = std::env::var("FLASHBAKE_RUNTIME").unwrap_or_else(|_| "auto".into());
+    let name = if remote::enabled() {
+        "remote"
+    } else if requested == "crun" {
+        "crun"
+    } else {
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        {
+            if requested == "auto"
+                && std::process::Command::new("unshare")
+                    .args(["--user", "--mount", "true"])
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            {
+                "crun"
+            } else {
+                match pod::guard() {
+                    Ok(_) => "pod",
+                    Err(e) if requested == "pod" => return Err(e),
+                    Err(_) => "unavailable",
+                }
+            }
+        }
+        #[cfg(not(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )))]
+        {
+            ensure!(requested != "pod", "pod requires Linux amd64 or arm64");
+            if cfg!(target_os = "linux") {
+                "crun"
+            } else {
+                "unavailable"
+            }
+        }
+    };
+    let _ = SELECTED.set(name);
+    if name != "unavailable" {
+        crate::cli::status(format_args!("[flashbake] runtime: {name}"));
+    }
+    Ok(())
+}
+
+pub fn require_runtime() -> Result<()> {
+    ensure!(
+        selected() != Some("unavailable"),
+        "no eligible RUN runtime. Enable hostUsers: false with crun or run as root with the Flashbake CI image in a disposable pod"
+    );
+    Ok(())
+}
+
+pub fn local_oci() -> bool {
+    !remote::enabled() && !use_pod() && selected() != Some("unavailable")
+}
+
+pub fn validate_runtime() -> Result<()> {
+    if let Some(value) = std::env::var_os("FLASHBAKE_RUNTIME") {
+        if value == "proot" {
+            anyhow::bail!(
+                "FLASHBAKE_RUNTIME=proot was removed. Use FLASHBAKE_RUNTIME=pod in a disposable CI pod."
+            );
+        }
+        ensure!(
+            value == "auto" || value == "pod" || value == "crun",
+            "FLASHBAKE_RUNTIME must be auto, crun or pod"
+        );
+    }
+    ensure!(
+        !use_pod() || !remote::enabled(),
+        "pod conflicts with FLASHBAKE_WORKER"
+    );
+    Ok(())
+}
+
 #[derive(Serialize, Deserialize)]
 pub struct Run {
     pub argv: Vec<String>,
     pub script: Option<String>,
     pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub proxy_env: BTreeMap<String, String>,
     pub cwd: String,
     pub user: String,
     pub network: String,
@@ -26,15 +125,7 @@ pub struct Run {
 }
 
 impl Run {
-    pub fn execute(
-        mut self,
-        executor: &Executor,
-        store: &Store,
-        image: &Image,
-        base_layers: usize,
-        no_cache: bool,
-        opts: &crate::cli::Build,
-    ) -> Result<(Layer, bool)> {
+    pub fn validate(&self, image: &Image, _opts: &crate::cli::Build) -> Result<()> {
         ensure!(
             matches!(self.network.as_str(), "default" | "none" | "host"),
             "invalid network {}",
@@ -44,8 +135,19 @@ impl Run {
             image.config["os"] == "linux",
             "RUN requires a Linux image and a Linux worker"
         );
-        let id = key((
-            "run-v6",
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        if use_pod() {
+            pod::validate(self, image, _opts)?;
+        }
+        Ok(())
+    }
+
+    pub fn cache_key(&self, image: &Image) -> Result<String> {
+        key((
+            if use_pod() { "run-pod-v1" } else { "run-v6" },
             &self.argv,
             &self.script,
             &self.env,
@@ -57,7 +159,10 @@ impl Run {
             &self.resources,
             &image.config["rootfs"],
             crate::platform::Platform::from_config(&image.config, None)?,
-        ))?;
+        ))
+    }
+
+    pub fn prepare(&mut self, opts: &crate::cli::Build) -> Result<()> {
         self.inputs = crate::mounts::Inputs::load(opts, &self.mounts)?;
         // Proxy arguments become regular, cache-affecting ARGs only when
         // explicitly declared in the recipe. ENV always takes precedence.
@@ -66,94 +171,117 @@ impl Run {
                 k.to_ascii_uppercase().as_str(),
                 "HTTP_PROXY" | "HTTPS_PROXY" | "NO_PROXY" | "FTP_PROXY" | "ALL_PROXY"
             ) {
-                self.env.entry(k).or_insert(v);
+                self.proxy_env.entry(k).or_insert(v);
             }
         }
-        let event = (opts.progress == "rawjson").then(|| {
-            let vertex = format!("sha256:{id}");
-            self.log_vertex = Some(vertex.clone());
-            let name = format!("RUN {}", self.argv.join(" "));
-            let started = jiff::Timestamp::now().to_string();
-            if !opts.quiet {
-                crate::cli::vertex(&vertex, &name, &started, false, None);
-            }
-            (vertex, name, started)
-        });
-        let result = (|| -> Result<_> {
-            if !no_cache && let Some(layer) = store.cached_step(&id)? {
-                return Ok((layer, true));
-            }
-            let _elapsed = crate::timing::start("RUN miss");
-            let layer = if remote::enabled() {
-                executor.remote_run(store, image, &self, base_layers)
-            } else {
-                executor.launch(store, image, &self, base_layers)
-            }
-            .context("executing RUN")?;
-            store.remember(&id, &layer)?;
-            Ok((layer, false))
-        })();
-        if let Some((vertex, name, started)) = event
-            && !opts.quiet
-        {
-            let action = match &result {
-                Ok((_, true)) => "CACHED",
-                Ok(_) => "BUILT",
-                Err(_) => "ERROR",
-            };
-            let error = result.as_ref().err().map(|e| format!("{e:#}"));
-            crate::cli::vertex(
-                &vertex,
-                &format!("[flashbake] {action} {name}"),
-                &started,
-                true,
-                error.as_deref(),
-            );
-        }
-        result
+        Ok(())
     }
 }
 
-/// A lazy private worker reused across build steps. During base extraction
-/// a second worker may prepare independent persistent layers in parallel.
+/// One private mount namespace per active stage worker, including parallel extraction.
 #[derive(Default)]
 pub struct Executor {
     remote: std::cell::RefCell<Option<remote::Connection>>,
     #[cfg(target_os = "linux")]
     worker: std::cell::RefCell<Option<Session>>,
+    #[cfg(target_os = "linux")]
+    workers: usize,
+    #[cfg(target_os = "linux")]
+    transient_bases: bool,
 }
 
 impl Executor {
-    #[cfg(not(target_os = "linux"))]
-    fn launch(&self, _: &Store, _: &Image, _: &Run, _: usize) -> Result<Layer> {
-        anyhow::bail!("RUN requires Linux or a BuildKit endpoint (BUILDKIT_HOST)")
+    pub fn for_build(workers: usize, transient_bases: bool) -> Self {
+        let mut executor = Self::default();
+        executor.configure(workers, transient_bases);
+        executor
     }
 
+    pub fn configure(&mut self, workers: usize, transient_bases: bool) {
+        #[cfg(not(target_os = "linux"))]
+        let _ = (workers, transient_bases);
+        #[cfg(target_os = "linux")]
+        {
+            self.workers = workers;
+            self.transient_bases = transient_bases;
+        }
+    }
+
+    /// spawn() returns while unshare is still establishing UID/GID mappings.
+    /// Only start early when a command is known to need execution.
     #[cfg(target_os = "linux")]
-    fn launch(&self, store: &Store, image: &Image, run: &Run, base_layers: usize) -> Result<Layer> {
-        self.request(store, image, Some(run), base_layers)?
-            .context("missing RUN layer")
+    pub fn prestart(&self, store: &Store) -> Result<()> {
+        if local_oci() {
+            self.session(store)?;
+        }
+        Ok(())
+    }
+
+    // Consecutive --no-cache commands need no decision from the parent
+    // between steps. Keep receiving results in Dockerfile order.
+    pub fn launch(
+        &self,
+        store: &Store,
+        image: &mut Image,
+        runs: &[Run],
+        base_layers: usize,
+        retain: bool,
+        mut completed: impl FnMut(&mut Image, &Run, Layer) -> Result<()>,
+    ) -> Result<()> {
+        if remote::enabled() {
+            for run in runs {
+                let _elapsed = crate::timing::start("RUN miss");
+                let layer = self
+                    .remote_run(store, image, run, base_layers)
+                    .context("executing RUN")?;
+                completed(image, run, layer)?;
+            }
+            return Ok(());
+        }
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        if use_pod() {
+            return pod::execute(store, image, runs, completed);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (store, image, runs, base_layers, retain, &mut completed);
+            anyhow::bail!("RUN requires Linux or a BuildKit endpoint (BUILDKIT_HOST)")
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut session = self.session(store)?;
+            session.send(&(&*image, runs, base_layers, retain))?;
+            for (i, run) in runs.iter().enumerate() {
+                let _elapsed = crate::timing::start("RUN miss");
+                let layer = session
+                    .reply()
+                    .with_context(|| format!("executing RUN {} in sequence", i + 1))?;
+                completed(image, run, layer)?;
+            }
+            Ok(())
+        }
     }
 
     #[cfg(target_os = "linux")]
     pub fn prepare(&self, store: &Store, image: &Image, base_layers: usize) -> Result<()> {
-        if !remote::enabled() && crate::rootfs::needs_index(store, image)? {
-            self.request(store, image, None, base_layers)?;
+        if local_oci() && crate::rootfs::needs_index(store, image)? {
+            self.prepare_all(store, image, base_layers)?;
         }
         Ok(())
     }
 
     #[cfg(target_os = "linux")]
     pub fn unpack(&self, store: &Store, image: &Image) -> Result<()> {
-        let mut seen = std::collections::HashSet::new();
-        self.unpack_layers(
-            store,
-            image
-                .layers
-                .iter()
-                .filter(|layer| seen.insert((&layer.digest, layer.estargz())))
-                .map(Ok),
-        )?;
+        for d in &image.layers {
+            let id = d.snapshot_id()?;
+            if !store.root.join("snapshots").join(id).is_dir() {
+                self.prepare_all(store, image, image.layers.len())?;
+                break;
+            }
+        }
         if crate::rootfs::needs_index(store, image)? {
             crate::rootfs::Catalog::load(store, image)?;
         }
@@ -161,72 +289,9 @@ impl Executor {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn unpack_layers<'a>(
-        &self,
-        store: &Store,
-        layers: impl Iterator<Item = Result<&'a crate::store::Descriptor>> + Send,
-    ) -> Result<()> {
-        // Only descriptors cross the queue. Each worker reads the published
-        // blob in its own user namespace and atomically installs its snapshot.
-        use std::sync::{
-            Mutex,
-            atomic::{AtomicBool, Ordering},
-        };
-        let mut missing = layers.filter_map(|result| {
-            result
-                .and_then(|layer| {
-                    let id = layer.snapshot_id()?;
-                    Ok((!store.root.join("snapshots").join(id).is_dir()).then_some(layer))
-                })
-                .transpose()
-        });
-        let Some(first) = missing.next().transpose()? else {
-            return Ok(());
-        };
-        let pending = Mutex::new(missing.fuse());
-        let stopped = AtomicBool::new(false);
-        let next = || pending.lock().unwrap().next().transpose();
-        let consume = |executor: &Executor, mut layer| -> Result<()> {
-            while let Some(d) = layer {
-                if stopped.load(Ordering::Relaxed) {
-                    break;
-                }
-                executor
-                    .unpack_layer(store, d)
-                    .inspect_err(|_| stopped.store(true, Ordering::Relaxed))?;
-                layer = next()?;
-            }
-            Ok(())
-        };
-        std::thread::scope(|scope| {
-            let helper = scope.spawn(|| consume(&Executor::default(), next()?));
-            let result = consume(self, Some(first));
-            let other = helper
-                .join()
-                .map_err(|_| anyhow::anyhow!("layer extraction failed"))?;
-            result.and(other)
-        })
-    }
-
-    #[cfg(target_os = "linux")]
-    fn unpack_layer(&self, store: &Store, d: &crate::store::Descriptor) -> Result<()> {
+    fn prepare_all(&self, store: &Store, image: &Image, base_layers: usize) -> Result<()> {
         let mut session = self.session(store)?;
-        session.send(&serde_json::json!({"unpack": d}))?;
-        session
-            .reply::<()>()
-            .with_context(|| format!("extracting {}", d.digest))
-    }
-
-    #[cfg(target_os = "linux")]
-    fn request(
-        &self,
-        store: &Store,
-        image: &Image,
-        run: Option<&Run>,
-        base_layers: usize,
-    ) -> Result<Option<Layer>> {
-        let mut session = self.session(store)?;
-        session.send(&(image, run, base_layers))?;
+        session.send(&(image, &[] as &[Run], base_layers, false))?;
         session.reply()
     }
 
@@ -234,72 +299,9 @@ impl Executor {
     fn session(&self, store: &Store) -> Result<std::cell::RefMut<'_, Session>> {
         let mut slot = self.worker.borrow_mut();
         if slot.is_none() {
-            *slot = Some(start(store)?);
+            *slot = Some(start(store, self.workers.max(1))?);
         }
         Ok(std::cell::RefMut::map(slot, |s| s.as_mut().unwrap()))
-    }
-
-    /// Docker's archive can list blobs before their manifest. Only speculate on
-    /// large gzip streams in stages with RUN, never on a metadata-only build.
-    #[cfg(target_os = "linux")]
-    pub fn stream_blob(
-        &self,
-        store: &Store,
-        d: &crate::store::Descriptor,
-        src: &mut dyn std::io::Read,
-        dest: &mut crate::store::BlobWriter,
-    ) -> Result<()> {
-        use std::io::{Read, Write};
-        if d.size < 1024 * 1024 {
-            std::io::copy(src, dest)?;
-            return Ok(());
-        }
-        let mut magic = [0; 2];
-        src.read_exact(&mut magic)?;
-        let mut reader = magic.as_slice().chain(src);
-        if magic != [0x1f, 0x8b] {
-            std::io::copy(&mut reader, dest)?;
-            return Ok(());
-        }
-        let mut session = self.session(store)?;
-        session.send(d)?;
-        if !session.reply::<bool>()? {
-            std::io::copy(&mut reader, dest)?;
-            return Ok(());
-        }
-        let pipe = session.input()?;
-        // A larger pipe absorbs short bursts of filesystem work in the
-        // extractor. The kernel's default still works on restricted systems.
-        let _ = nix::fcntl::fcntl(&*pipe, nix::fcntl::F_SETPIPE_SZ(1024 * 1024));
-        std::thread::scope(|scope| -> Result<()> {
-            // Docker exports in bursts. Keep the socket draining while the
-            // extractor creates directories and files. Up to 8 MiB in flight.
-            let (send, receive) = std::sync::mpsc::sync_channel::<Vec<u8>>(64);
-            let writer = scope.spawn(|| -> std::io::Result<()> {
-                for block in receive {
-                    pipe.write_all(&block)?;
-                }
-                Ok(())
-            });
-            let mut left = d.size;
-            while left > 0 {
-                let mut buf = vec![0; left.min(128 * 1024) as usize];
-                reader.read_exact(&mut buf)?;
-                dest.write_all(&buf)?;
-                left -= buf.len() as u64;
-                send.send(buf)
-                    .map_err(|_| anyhow::anyhow!("Docker stream worker stopped"))?;
-            }
-            drop(send);
-            writer
-                .join()
-                .map_err(|_| anyhow::anyhow!("Docker stream writer failed"))??;
-            Ok(())
-        })?;
-        let valid = dest.digest() == d.digest;
-        pipe.write_all(&[u8::from(valid)])?;
-        ensure!(valid, "corrupt Docker layer {}", d.digest);
-        session.reply()
     }
 }
 
@@ -331,7 +333,7 @@ impl Session {
 struct Session {
     process: std::process::Child,
     output: std::io::BufReader<std::process::ChildStdout>,
-    _temp: tempfile::TempDir,
+    temp: tempfile::TempDir,
 }
 
 #[cfg(target_os = "linux")]
@@ -343,7 +345,7 @@ impl Drop for Session {
 }
 
 #[cfg(target_os = "linux")]
-fn start(store: &Store) -> Result<Session> {
+fn start(store: &Store, workers: usize) -> Result<Session> {
     use std::{
         fs,
         process::{Command, Stdio},
@@ -374,6 +376,7 @@ fn start(store: &Store) -> Result<Session> {
         .arg("__run")
         .args(crate::cli::raw_json().then_some("--raw-json"))
         .arg(temp.path())
+        .arg(workers.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -382,7 +385,7 @@ fn start(store: &Store) -> Result<Session> {
     Ok(Session {
         process,
         output,
-        _temp: temp,
+        temp,
     })
 }
 
@@ -394,7 +397,7 @@ mod linux {
     use super::*;
     use crate::{
         context::Item,
-        rootfs::{extract, resolve},
+        rootfs::{Changes, extract, resolve},
         store::Descriptor,
     };
     use anyhow::bail;
@@ -408,6 +411,9 @@ mod linux {
         process::Command,
     };
     use walkdir::WalkDir;
+
+    const DEFAULT_HOSTS: &[u8] =
+        b"127.0.0.1 localhost buildkitsandbox\n::1 localhost ip6-localhost ip6-loopback\n";
 
     fn fits(store: &Store, d: &Descriptor, memory: &Path) -> Result<bool> {
         let stat = nix::sys::statvfs::statvfs(memory)?;
@@ -446,16 +452,86 @@ mod linux {
     struct Snapshots<'a> {
         base_layers: usize,
         ephemeral: Option<&'a Path>,
+        retained: &'a Path,
     }
 
     impl Snapshots<'_> {
-        fn get(&self, store: &Store, index: usize, d: &Descriptor) -> Result<PathBuf> {
-            let memory = self.ephemeral.filter(|_| index >= self.base_layers);
-            snapshot(store, d, memory)
+        // A private worker runs commands serially. Reuse its small bundle
+        // even with a disk upper, and switch to disk before launch if the
+        // preceding extraction used all the tmpfs space or inodes.
+        fn bundle(&self) -> Result<&Path> {
+            let dir = self
+                .ephemeral
+                .filter(|p| {
+                    nix::sys::statvfs::statvfs(*p).is_ok_and(|s| {
+                        s.files_free() >= 128
+                            && s.blocks_available() * s.fragment_size() >= 4 * 1024 * 1024
+                    })
+                })
+                .unwrap_or(self.retained);
+            let runtime = dir.join("runtime");
+            if !runtime.is_dir() {
+                fs::write(dir.join("hosts"), DEFAULT_HOSTS)?;
+                fs::write(dir.join("hostname"), b"buildkitsandbox\n")?;
+                fs::write(dir.join("empty-resolv.conf"), [])?;
+                fs::create_dir(runtime)?;
+            }
+            Ok(dir)
+        }
+
+        /// Resolve cached layers inline. Only missing digests enter the worker
+        /// pool, and each slot keeps its original OverlayFS precedence.
+        fn prepare(&self, store: &Store, image: &Image) -> Result<Vec<PathBuf>> {
+            let mut seen = HashSet::new();
+            let mut paths = Vec::with_capacity(image.layers.len());
+            let mut missing = Vec::new();
+            for (i, d) in image.layers.iter().enumerate().rev() {
+                let id = d.snapshot_id()?;
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
+                let memory = self.ephemeral.filter(|_| i >= self.base_layers);
+                let disk = store.root.join("snapshots").join(&id);
+                let existing = if disk.is_dir() {
+                    Some(disk)
+                } else {
+                    memory.and_then(|m| {
+                        [m.join(&id), self.retained.join(&id)]
+                            .into_iter()
+                            .find(|p| p.is_dir())
+                    })
+                };
+                if let Some(path) = existing {
+                    paths.push(path);
+                } else {
+                    missing.push((paths.len(), d, memory, PathBuf::new()));
+                    paths.push(PathBuf::new());
+                }
+            }
+            if !missing.is_empty() {
+                // Start larger layers first to reduce the tail of a cached pull.
+                missing.sort_by_key(|(_, d, ..)| std::cmp::Reverse(d.size));
+                crate::parallel::try_for_each(
+                    missing.iter_mut(),
+                    crate::parallel::cores(),
+                    |(_, d, memory, path)| {
+                        *path = snapshot(store, d, *memory)?;
+                        Ok(())
+                    },
+                )?;
+                for (i, _, _, path) in missing {
+                    paths[i] = path;
+                }
+            }
+            Ok(paths)
         }
     }
 
-    fn snapshot(store: &Store, d: &Descriptor, memory: Option<&Path>) -> Result<PathBuf> {
+    pub(super) fn snapshot(
+        store: &Store,
+        d: &Descriptor,
+        memory: Option<&Path>,
+    ) -> Result<PathBuf> {
         let id = &d.snapshot_id()?;
         let target = store.root.join("snapshots").join(id);
         if !target.is_dir() {
@@ -496,42 +572,27 @@ mod linux {
         Ok(target)
     }
 
-    /// The merged root and its read-only layers, topmost first.
-    struct Mounted(PathBuf, Vec<PathBuf>);
+    struct Mounted(PathBuf);
     impl Drop for Mounted {
         fn drop(&mut self) {
             let _ = umount2(&self.0, MntFlags::MNT_DETACH);
         }
     }
 
-    fn overlay(
-        store: &Store,
-        image: &Image,
-        dir: &Path,
-        snapshots: &Snapshots<'_>,
-        nosuid: bool,
-    ) -> Result<Mounted> {
+    fn overlay(dir: &Path, lower: &[PathBuf], nosuid: bool) -> Result<Mounted> {
         let root = dir.join("rootfs");
-        for name in ["rootfs", "upper", "overlay-work", "runtime", "empty"] {
+        for name in ["rootfs", "upper", "overlay-work"] {
             fs::create_dir(dir.join(name))?;
-        }
-        let mut lower = Vec::new();
-        let mut seen = HashSet::new();
-        for (i, d) in image.layers.iter().enumerate().rev() {
-            // Repeated empty RUN layers, for instance, have the same digest.
-            if seen.insert(&d.digest) {
-                lower.push(snapshots.get(store, i, d)?);
-            }
-        }
-        if lower.is_empty() {
-            lower.push(dir.join("empty"));
         }
         // The mount(2) options buffer is limited to one page. Give long
         // lowerdir lists short, private aliases in this worker's bundle.
         let short = lower.iter().map(|p| p.as_os_str().len() + 1).sum::<usize>() > 3500
             || dir.to_string_lossy().contains([',', ':', '\\']);
         let mut names = Vec::with_capacity(lower.len());
-        let lowers = lower.clone();
+        if lower.is_empty() {
+            fs::create_dir(dir.join("empty"))?;
+            names.push("empty".to_owned());
+        }
         for (i, path) in lower.iter().enumerate() {
             if short {
                 let alias = format!("l{i}");
@@ -562,9 +623,7 @@ mod linux {
                 Some(options),
             )
         };
-        // Each writable tree is private to one RUN, never reused after a
-        // crash. Only its committed OCI layer is retained. A regular overlay
-        // remains available for older kernels and workloads needing sync.
+        // The upper is private to this worker and never reused after a crash.
         let result = if std::env::var("FLASHBAKE_SYNC_OVERLAY").as_deref() == Ok("1") {
             mount_overlay(&opts)
         } else {
@@ -574,69 +633,73 @@ mod linux {
         result.context(
             "mounting rootless OverlayFS (kernel and filesystem must support user namespaces)",
         )?;
-        Ok(Mounted(root, lowers))
+        Ok(Mounted(root))
     }
 
-    /// The lower file a RUN saw at `rel`, honouring whiteouts and opaque
-    /// directories of the extracted snapshots.
-    fn visible_lower(lowers: &[PathBuf], rel: &Path) -> Option<PathBuf> {
-        for lower in lowers {
-            let path = crate::rootfs::checked_path(lower, rel).ok()?;
-            if let Ok(meta) = fs::symlink_metadata(&path) {
-                let whiteout = meta.is_file()
-                    && xattr::get(&path, "user.overlay.whiteout").ok()?.as_deref() == Some(b"y");
-                return (!whiteout).then_some(path);
-            }
-            let mut dir = lower.clone();
-            for part in rel.parent()?.components() {
-                dir.push(part);
-                match fs::symlink_metadata(&dir) {
-                    Ok(m) if m.is_dir() => {
-                        if xattr::get(&dir, "user.overlay.opaque").ok()?.as_deref() == Some(b"y") {
-                            return None;
-                        }
+    // Only directories visible in the merged parent can contribute a child.
+    // Once a subtree is new there are no lower probes at any deeper level.
+    fn lower_dirs(parents: &[PathBuf], name: &std::ffi::OsStr) -> Vec<PathBuf> {
+        let mut result = Vec::new();
+        for parent in parents {
+            let path = parent.join(name);
+            match fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() => {
+                    let opaque = xattr::get(&path, "user.overlay.opaque");
+                    result.push(path);
+                    if !matches!(
+                        opaque.as_ref().map(|value| value.as_deref()),
+                        Ok(None | Some(b"x"))
+                    ) {
+                        break;
                     }
-                    Ok(_) => return None,
-                    Err(_) => break,
                 }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                // Files, symlinks, whiteouts and inaccessible entries mask older layers.
+                _ => break,
             }
         }
-        None
+        result
     }
 
     /// OverlayFS copies a file up when it is opened for writing, even if
     /// nothing changes (`useradd` and /etc/.pwd.lock). BuildKit's differ omits
     /// such files, so a drop-in replacement must too.
-    fn unchanged_copy_up(lowers: &[PathBuf], rel: &Path, src: &Path, meta: &fs::Metadata) -> bool {
-        let Some(lower) = visible_lower(lowers, rel) else {
-            return false;
-        };
-        let Ok(old) = fs::symlink_metadata(&lower) else {
-            return false;
-        };
-        if !old.is_file()
-            || meta.nlink() > 1
-            || old.nlink() > 1
-            || !matches!((crate::metadata::attributes(&lower), crate::metadata::attributes(src)), (Ok(a),Ok(b)) if a == b)
-            || (
-                old.len(),
-                old.mode(),
-                old.uid(),
-                old.gid(),
-                old.mtime(),
-                old.mtime_nsec(),
-            ) != (
-                meta.len(),
-                meta.mode(),
-                meta.uid(),
-                meta.gid(),
-                meta.mtime(),
-                meta.mtime_nsec(),
-            )
-        {
+    fn unchanged_copy_up(parents: &[PathBuf], src: &Path, meta: &fs::Metadata) -> bool {
+        if meta.nlink() > 1 {
             return false;
         }
-        same_contents(&lower, src).unwrap_or(false)
+        for parent in parents {
+            let lower = parent.join(src.file_name().unwrap());
+            let old = match fs::symlink_metadata(&lower) {
+                Ok(m) => m,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(_) => return false,
+            };
+            let identity = |m: &fs::Metadata| {
+                (
+                    m.len(),
+                    m.mode(),
+                    m.uid(),
+                    m.gid(),
+                    m.mtime(),
+                    m.mtime_nsec(),
+                )
+            };
+            return old.is_file()
+                && old.nlink() <= 1
+                && identity(&old) == identity(meta)
+                && (old.len() > 0
+                    || matches!(xattr::get(&lower, "user.overlay.whiteout"), Ok(None)))
+                && matches!(
+                    (
+                        crate::metadata::attributes(&lower),
+                        crate::metadata::attributes(src),
+                    ),
+                    (Ok(a), Ok(b)) if a == b
+                )
+                && (old.len() == 0 || same_contents(&lower, src).unwrap_or(false));
+        }
+        false
     }
 
     fn same_contents(a: &Path, b: &Path) -> std::io::Result<bool> {
@@ -670,7 +733,7 @@ mod linux {
             .find(|f| f.len() >= 3 && (f[0] == name || f[2] == name)))
     }
 
-    fn identity(root: &Path, user: &str) -> Result<(u32, u32, String, Vec<u32>)> {
+    pub(super) fn identity(root: &Path, user: &str) -> Result<(u32, u32, String, Vec<u32>)> {
         if user.is_empty() {
             return Ok((0, 0, "/root".into(), vec![]));
         }
@@ -728,13 +791,21 @@ mod linux {
         ))
     }
 
-    fn spec(root: &Path, dir: &Path, run: &Run) -> Result<Value> {
-        let (uid, gid, home, additional) = identity(root, &run.user)?;
-        let policy = &run.resources;
+    pub(super) fn environment(run: &Run, home: String) -> BTreeMap<String, String> {
         let mut env = run.env.clone();
+        for (k, v) in &run.proxy_env {
+            env.entry(k.clone()).or_insert_with(|| v.clone());
+        }
         env.entry("HOME".into()).or_insert(home);
         env.entry("PATH".into())
             .or_insert("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into());
+        env
+    }
+
+    fn spec(root: &Path, bundle: &Path, private: &Path, run: &Run) -> Result<Value> {
+        let (uid, gid, home, additional) = identity(root, &run.user)?;
+        let policy = &run.resources;
+        let env = environment(run, home);
         let env = env
             .into_iter()
             .map(|(k, v)| format!("{k}={v}"))
@@ -790,35 +861,48 @@ mod linux {
         if uid_map.split_whitespace().nth(1) == Some("0") {
             mounts.push(json!({"destination":"/sys","type":"bind","source":"/sys","options":["bind","ro","nodev","nosuid","noexec"]}));
         } else {
-            let sys = dir.join("sys");
-            fs::create_dir(&sys)?;
-            mounts.push(json!({"destination":"/sys","type":"bind","source":sys,"options":["bind","ro","nodev","nosuid","noexec"]}));
+            let sys = bundle.join("sys");
+            if !sys.is_dir() {
+                fs::create_dir(&sys)?;
+                for sub in ["devices", "class", "bus", "block", "module"] {
+                    let path = format!("/sys/{sub}");
+                    if Path::new(&path).is_dir() {
+                        fs::create_dir(sys.join(sub))?;
+                    }
+                }
+            }
+            mounts.push(json!({"destination":"/sys","type":"bind","source":&sys,"options":["bind","ro","nodev","nosuid","noexec"]}));
             for sub in ["devices", "class", "bus", "block", "module"] {
                 let path = format!("/sys/{sub}");
                 if Path::new(&path).is_dir() {
-                    fs::create_dir(sys.join(sub))?;
                     mounts.push(json!({"destination":path,"type":"bind","source":path,"options":["bind","ro","nodev","nosuid","noexec"]}));
                 }
             }
         }
-        for (name, bytes) in [
-            ("hosts", policy.hosts_file()?),
-            ("hostname", b"buildkitsandbox\n".to_vec()),
-            (
-                "resolv.conf",
-                if run.network == "none" {
-                    Vec::new()
-                } else {
-                    fs::read("/etc/resolv.conf")?
-                },
-            ),
+        let hosts_bytes = policy.hosts_file()?;
+        let hosts_path = if hosts_bytes == DEFAULT_HOSTS {
+            bundle.join("hosts")
+        } else {
+            let path = private.join("hosts");
+            fs::write(&path, hosts_bytes)?;
+            path
+        };
+        let resolv_path = if run.network == "none" {
+            bundle.join("empty-resolv.conf")
+        } else {
+            let path = private.join("resolv.conf");
+            fs::write(&path, fs::read("/etc/resolv.conf")?)?;
+            path
+        };
+        for (name, path) in [
+            ("hosts", hosts_path),
+            ("hostname", bundle.join("hostname")),
+            ("resolv.conf", resolv_path),
         ] {
-            let path = dir.join(name);
-            fs::write(&path, bytes)?;
             mounts.push(json!({"destination":format!("/etc/{name}"),"type":"bind","source":path,"options":["bind","ro","nodev","nosuid","noexec"]}));
         }
         if let Some(script) = &run.script {
-            let path = dir.join("script");
+            let path = private.join("script");
             fs::write(&path, script)?;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o444))?;
             mounts.push(json!({"destination":SCRIPT,"type":"bind","source":path,
@@ -826,7 +910,7 @@ mod linux {
         }
         let mut config = json!({
             "ociVersion":"1.0.2","hostname":"buildkitsandbox",
-            "root":{"path":"rootfs","readonly":false},
+            "root":{"path":root,"readonly":false},
             "process":{"terminal":false,"args":run.argv,"env":env,"cwd":run.cwd,
                 "user":{"uid":uid,"gid":gid,"additionalGids":additional},"noNewPrivileges":policy.no_new_privileges,
                 "rlimits":policy.limits,
@@ -850,79 +934,168 @@ mod linux {
         Ok(config)
     }
 
+    pub(super) fn is_excluded(excluded: &[PathBuf], rel: &Path) -> bool {
+        excluded.iter().any(|target| rel.starts_with(target))
+            || rel.starts_with("sys")
+            || rel.starts_with("dev")
+            || rel.starts_with("proc")
+            || matches!(
+                rel.to_str(),
+                Some("etc/resolv.conf" | "etc/hosts" | "etc/hostname")
+            )
+    }
+
+    // A native tar normalizes mtime to zero (tar-rs restores it as one). Only
+    // reuse an upper when the next RUN would see the same extracted tree.
+    fn normalize(path: &Path, meta: &fs::Metadata, opaque: bool) -> Result<()> {
+        ensure!(
+            meta.is_dir()
+                || (meta.nlink() == 1 && (meta.is_file() || meta.file_type().is_symlink())),
+            "non-reusable upper entry"
+        );
+        for name in xattr::list(path)? {
+            if opaque && name == "user.overlay.opaque" {
+                continue;
+            }
+            ensure!(
+                name.as_encoded_bytes().starts_with(b"user.overlay."),
+                "extended attributes"
+            );
+            xattr::remove(path, name)?;
+        }
+        if !meta.is_dir() {
+            crate::rootfs::restore_time(path, 0)?;
+        }
+        Ok(())
+    }
+
     fn diff(
-        store: &Store,
         upper: &Path,
         lowers: &[PathBuf],
-        run: &Run,
         excluded: &[PathBuf],
-    ) -> Result<Layer> {
-        store.make_layer(run.gzip_level, |tar| {
-            let mut links = crate::context::Hardlinks::new();
-            for entry in WalkDir::new(upper)
-                .min_depth(1)
-                .sort_by_file_name()
-                .follow_links(false)
-            {
-                let entry = entry?;
-                let src = entry.path();
-                let rel = src.strip_prefix(upper)?;
-                if excluded.iter().any(|target| rel.starts_with(target))
-                    || rel.starts_with("sys")
-                    || rel.starts_with("dev")
-                    || rel.starts_with("proc")
-                    || matches!(
-                        rel.to_str(),
-                        Some("etc/resolv.conf" | "etc/hosts" | "etc/hostname")
-                    )
-                {
-                    continue;
+        reuse: bool,
+    ) -> Result<(Vec<Item>, bool)> {
+        let mut reusable = reuse;
+        let mut directories = Vec::new();
+        let mut omitted = Vec::new();
+        let mut whiteouts = Vec::new();
+        let mut stack = vec![lowers.to_vec()];
+        let mut items = Vec::new();
+        let mut links = crate::context::Hardlinks::new();
+        let entries = WalkDir::new(upper)
+            .min_depth(1)
+            .sort_by_file_name()
+            .follow_links(false)
+            .into_iter()
+            .filter_entry(|e| {
+                let skip = is_excluded(excluded, e.path().strip_prefix(upper).unwrap());
+                if skip && reuse {
+                    omitted.push(e.path().to_owned());
                 }
-                let meta = fs::symlink_metadata(src)?;
-                if meta.is_dir()
-                    && excluded.iter().any(|target| target.starts_with(rel))
-                    && visible_lower(lowers, rel).is_none()
-                {
+                !skip
+            });
+        for entry in entries {
+            let entry = entry?;
+            let src = entry.path();
+            let rel = src.strip_prefix(upper)?;
+            stack.truncate(entry.depth());
+            let parents = stack.last().unwrap();
+            let meta = fs::symlink_metadata(src)?;
+            if meta.is_dir() && excluded.iter().any(|target| target.starts_with(rel)) {
+                let next_parents = lower_dirs(parents, entry.file_name());
+                if next_parents.is_empty() {
                     // crun creates missing ancestors for mount points. Descend
                     // so genuine writes next to a mount are still included.
+                    reusable = false;
+                    stack.push(Vec::new());
                     continue;
-                }
-                if meta.file_type().is_char_device() && meta.rdev() == 0 {
-                    let mut name = std::ffi::OsString::from(".wh.");
-                    name.push(entry.file_name());
-                    Item::whiteout(rel.with_file_name(name)).append(tar)?;
-                    continue;
-                }
-                ensure!(
-                    !entry.file_name().as_encoded_bytes().starts_with(b".wh."),
-                    "reserved OCI whiteout name"
-                );
-                if meta.file_type().is_socket()
-                    || (meta.is_file() && unchanged_copy_up(lowers, rel, src, &meta))
-                {
-                    continue;
-                }
-                let mut item = Item::from_disk(src, rel.to_owned(), None, None)?;
-                item.deduplicate(&mut links);
-                item.append(tar)?;
-                if meta.is_dir() && xattr::get(src, "user.overlay.opaque")?.as_deref() == Some(b"y")
-                {
-                    Item::whiteout(rel.join(".wh..wh..opq")).append(tar)?;
                 }
             }
+            if meta.file_type().is_char_device() && meta.rdev() == 0 {
+                let mut name = std::ffi::OsString::from(".wh.");
+                name.push(entry.file_name());
+                items.push(Item::whiteout(rel.with_file_name(name)));
+                if reusable {
+                    whiteouts.push(src.to_owned());
+                }
+                continue;
+            }
+            ensure!(
+                !entry.file_name().as_encoded_bytes().starts_with(b".wh."),
+                "reserved OCI whiteout name"
+            );
+            if meta.file_type().is_socket()
+                || (meta.is_file() && unchanged_copy_up(parents, src, &meta))
+            {
+                reusable = reusable && fs::remove_file(src).is_ok();
+                continue;
+            }
+            let mut item = Item::with_metadata(src, rel.to_owned(), None, None, &meta)?;
+            item.deduplicate(&mut links);
+            items.push(item);
+            let opaque =
+                meta.is_dir() && xattr::get(src, "user.overlay.opaque")?.as_deref() == Some(b"y");
+            reusable = reusable && normalize(src, &meta, opaque).is_ok();
+            if meta.is_dir() {
+                if reusable {
+                    directories.push(src.to_owned());
+                }
+                if opaque {
+                    items.push(Item::whiteout(rel.join(".wh..wh..opq")));
+                    stack.push(Vec::new());
+                } else {
+                    stack.push(lower_dirs(parents, entry.file_name()));
+                }
+            }
+        }
+        if reusable {
+            let retain = || -> Result<()> {
+                normalize(upper, &fs::symlink_metadata(upper)?, false)?;
+                std::os::unix::fs::chown(upper, Some(0), Some(0))?;
+                fs::set_permissions(upper, fs::Permissions::from_mode(0o755))?;
+                for path in omitted {
+                    crate::rootfs::remove(&path)?;
+                }
+                for path in whiteouts {
+                    fs::remove_file(&path)?;
+                    crate::rootfs::whiteout(&path)?;
+                }
+                for dir in directories {
+                    crate::rootfs::restore_time(&dir, 0)?;
+                }
+                Ok(())
+            };
+            // Failure only loses an optimization. The tar is authoritative.
+            reusable = retain().is_ok();
+        }
+        Ok((items, reusable))
+    }
+
+    pub(super) fn commit(store: &Store, items: Vec<Item>, run: &Run) -> Result<Layer> {
+        let _elapsed = crate::timing::start("commit RUN layer");
+        let mut changes = Changes::default();
+        let layer = store.make_layer(run.gzip_level, Item::payload(&items), |tar| {
+            for item in items {
+                item.append(tar, &mut changes)?;
+            }
             Ok(())
-        })
+        })?;
+        changes.publish(store, &layer.blob)?;
+        Ok(layer)
     }
 
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Request {
-        Unpack { unpack: Descriptor },
-        Stream(Descriptor),
-        Execute(Box<(Image, Option<Run>, usize)>),
+        Transfers {
+            transfers: usize,
+            docker: bool,
+            transient: bool,
+        },
+        Execute(Box<(Image, Vec<Run>, usize, bool)>),
     }
 
-    fn receive_layer(
+    pub(super) fn receive_layer(
         store: &Store,
         d: &Descriptor,
         memory: Option<&Path>,
@@ -951,16 +1124,21 @@ mod linux {
         let _elapsed = crate::timing::start("snapshot during Docker transfer");
         // Speculation is optional. On an unsupported format or ENOSPC the
         // normal path can still prepare the verified blob if it is needed.
-        if crate::rootfs::stream_gzip(store, d, temp.path(), input).is_ok() {
+        if crate::rootfs::stream_layer(store, d, temp.path(), input).is_ok() {
             fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o755))?;
-            fs::rename(temp.path(), root.join(id))?;
+            let target = root.join(id);
+            if let Err(e) = fs::rename(temp.path(), &target)
+                && !target.is_dir()
+            {
+                return Err(e.into());
+            }
         }
         writeln!(out, "null")?;
         out.flush()?;
         Ok(())
     }
 
-    pub fn worker(dir: &Path) -> Result<()> {
+    pub fn worker(dir: &Path, workers: usize) -> Result<()> {
         ensure!(
             nix::unistd::geteuid().is_root(),
             "RUN worker requires a user namespace"
@@ -973,7 +1151,7 @@ mod linux {
         // Keep intermediate layers in a bounded private tmpfs when possible.
         let ephemeral = dir.join("memory");
         fs::create_dir(&ephemeral)?;
-        let budget = super::memory::budget_mib()?;
+        let budget = super::memory::budget_mib()? / workers.max(1) as u64;
         if std::env::var("FLASHBAKE_TIMINGS").as_deref() == Ok("1") {
             crate::cli::status(format_args!(
                 "[flashbake] snapshot tmpfs limit {budget} MiB"
@@ -990,10 +1168,11 @@ mod linux {
             )
             .is_ok()
         {
-            Some(Mounted(ephemeral, Vec::new()))
+            Some(Mounted(ephemeral))
         } else {
             None
         };
+        let retained = tempfile::tempdir_in(dir)?;
         use std::io::{BufRead, Write};
         let mut out = std::io::stdout().lock();
         let mut input = std::io::stdin().lock();
@@ -1004,33 +1183,36 @@ mod linux {
                 break;
             }
             let ephemeral = memory.as_ref().map(|m| m.0.as_path());
-            let (image, run, base_layers) = match serde_json::from_slice(&line)? {
+            let (mut image, runs, base_layers, retain) = match serde_json::from_slice(&line)? {
                 Request::Execute(step) => *step,
-                Request::Unpack { unpack } => {
-                    snapshot(&store, &unpack, None)?;
-                    writeln!(out, "null")?;
-                    out.flush()?;
-                    continue;
-                }
-                Request::Stream(d) => {
-                    receive_layer(&store, &d, ephemeral, &mut input, &mut out)?;
+                Request::Transfers {
+                    transfers,
+                    docker,
+                    transient,
+                } => {
+                    super::transfer::receive(
+                        &store,
+                        dir,
+                        transfers,
+                        docker,
+                        ephemeral.filter(|_| transient),
+                        &mut out,
+                    )?;
                     continue;
                 }
             };
             let snapshots = Snapshots {
                 base_layers,
                 ephemeral,
+                retained: retained.path(),
             };
-            let layer = if let Some(run) = run {
-                Some(step(&store, dir, &image, &run, &snapshots)?)
+            if runs.is_empty() {
+                snapshots.prepare(&store, &image)?;
+                writeln!(out, "null")?;
+                out.flush()?;
             } else {
-                for (i, d) in image.layers.iter().enumerate() {
-                    snapshots.get(&store, i, d)?;
-                }
-                None
-            };
-            writeln!(out, "{}", serde_json::to_string(&layer)?)?;
-            out.flush()?;
+                steps(&store, &mut image, &runs, &snapshots, retain, &mut out)?;
+            }
         }
         if std::env::var("FLASHBAKE_TIMINGS").as_deref() == Ok("1")
             && let Some(tmpfs) = &memory
@@ -1141,45 +1323,151 @@ mod linux {
         }
     }
 
-    fn step(
-        store: &Store,
-        dir: &Path,
-        image: &Image,
+    // Keep RUN logs out of stdout (which may be carrying a binary layer or
+    // image ID). Never give crun a caller's redirected file it could chown.
+    pub(super) fn logged(
+        mut cmd: Command,
         run: &Run,
+        spawn: impl FnOnce(Command) -> Result<std::process::Child>,
+    ) -> Result<std::process::ExitStatus> {
+        let (mut logs, output) = std::io::pipe()?;
+        let (errors, stderr) = if let Some(vertex) = run.log_vertex.as_deref() {
+            let (errors, writer) = std::io::pipe()?;
+            (Some((errors, vertex)), writer)
+        } else {
+            (None, output.try_clone()?)
+        };
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(output)
+            .stderr(stderr);
+        let mut process = spawn(cmd)?;
+        let copy = if let Some((errors, vertex)) = errors {
+            std::thread::scope(|scope| {
+                let err = scope.spawn(move || json_logs(errors, vertex, 2));
+                let out = json_logs(logs, vertex, 1);
+                out.and(err.join().expect("stderr forwarder panicked"))
+            })
+        } else {
+            let result = std::io::copy(&mut logs, &mut std::io::stderr().lock()).map(|_| ());
+            drop(logs);
+            result
+        };
+        let status = process.wait()?;
+        copy.context("forwarding RUN logs")?;
+        Ok(status)
+    }
+
+    fn steps(
+        store: &Store,
+        image: &mut Image,
+        runs: &[Run],
         snapshots: &Snapshots<'_>,
-    ) -> Result<Layer> {
-        // Remove OverlayFS workdirs and subordinate-owned files before leaving the namespace.
-        let mut scratch = tempfile::tempdir_in(dir)?;
-        let prepare = crate::timing::start("prepare rootfs");
-        let mount_root = |dir: &Path| {
-            overlay(
-                store,
-                image,
-                dir,
-                snapshots,
-                run.resources.no_new_privileges,
-            )
-        };
-        let root = match mount_root(scratch.path()) {
-            Ok(root) => root,
-            // A container's own overlay can serve as lowerdir but Linux may
-            // reject it as upperdir. Reuse the worker's bounded tmpfs for the
-            // writable tree in that case, before starting any command.
-            Err(e)
-                if matches!(
-                    e.downcast_ref::<nix::errno::Errno>(),
-                    Some(nix::errno::Errno::EINVAL | nix::errno::Errno::EOPNOTSUPP)
-                ) && snapshots.ephemeral.is_some() =>
+        retain_last: bool,
+        out: &mut impl std::io::Write,
+    ) -> Result<()> {
+        let mut started = None;
+        for (i, run) in runs.iter().enumerate() {
+            let next = runs.get(i + 1);
+            let mut lowers = snapshots.prepare(store, image)?;
+            let (scratch, destination, excluded) = match started.take() {
+                Some(result) => result?,
+                None => command(store, image, &lowers, run, snapshots)?,
+            };
+            let upper = scratch.path().join("upper");
+            let retain = snapshots.ephemeral.is_some() && (next.is_some() || retain_last);
+            let scan = crate::timing::start("scan RUN changes");
+            let (items, reusable) = diff(&upper, &lowers, &excluded, retain)?;
+            drop(scan);
+            // The unmounted, normalized upper is immutable. No speculative
+            // network or cache-mount effects if the earlier commit fails.
+            let layer = if reusable
+                && let Some(next) = next
+                && next.network == "none"
+                && next.mounts.is_empty()
+                && next.log_vertex.is_none()
+                && next.script.is_none()
+                && (items.len() >= 512 || Item::payload(&items) >= 2 * 1024 * 1024)
             {
-                let _fallback = crate::timing::start("retry OverlayFS with tmpfs upperdir");
-                scratch = tempfile::tempdir_in(snapshots.ephemeral.unwrap())?;
-                mount_root(scratch.path()).context(e)?
+                std::thread::scope(|scope| -> Result<_> {
+                    let _elapsed = crate::timing::start("overlap RUN commit");
+                    let job = std::thread::Builder::new()
+                        .spawn_scoped(scope, || commit(store, items, run))?;
+                    lowers.insert(0, upper.clone());
+                    started = Some(command(store, image, &lowers, next, snapshots));
+                    job.join()
+                        .map_err(|_| anyhow::anyhow!("RUN commit thread failed"))?
+                })?
+            } else {
+                commit(store, items, run)?
+            };
+            if reusable {
+                let path = destination.join(layer.blob.snapshot_id()?);
+                if !path.exists()
+                    && fs::rename(&upper, path).is_ok()
+                    && std::env::var("FLASHBAKE_TIMINGS").as_deref() == Ok("1")
+                {
+                    crate::cli::status(format_args!("[flashbake] retained RUN snapshot"));
+                }
             }
-            Err(e) => return Err(e),
+            scratch.close()?;
+            image.append(&layer);
+            writeln!(out, "{}", serde_json::to_string(&layer)?)?;
+            out.flush()?;
+        }
+        Ok(())
+    }
+
+    fn command<'a>(
+        store: &Store,
+        image: &Image,
+        lowers: &[PathBuf],
+        run: &Run,
+        snapshots: &Snapshots<'a>,
+    ) -> Result<(tempfile::TempDir, &'a Path, Vec<PathBuf>)> {
+        let prepare = crate::timing::start("prepare rootfs");
+        let mount_in = |parent: &Path| -> Result<_> {
+            let scratch = tempfile::tempdir_in(parent)?;
+            let root = overlay(scratch.path(), lowers, run.resources.no_new_privileges)?;
+            Ok((scratch, root))
         };
-        let dir = scratch.path();
-        let mut config = spec(&root.0, dir, run)?;
-        let private = dir.join("private");
+        // Choose storage before the command starts. Never replay a RUN on
+        // ENOSPC: it may already have modified external state or cache mounts.
+        let memory = snapshots.ephemeral.filter(|p| {
+            std::env::var("FLASHBAKE_RUN_TMPFS").as_deref() == Ok("1")
+                && nix::sys::statvfs::statvfs(*p).is_ok_and(|s| {
+                    s.files_free() >= 1024
+                        && s.blocks_available() * s.fragment_size() >= 32 * 1024 * 1024
+                })
+        });
+        let (scratch, root, destination) = if let Some(memory) = memory
+            && let Ok((scratch, root)) = mount_in(memory)
+        {
+            if std::env::var("FLASHBAKE_TIMINGS").as_deref() == Ok("1") {
+                crate::cli::status(format_args!("[flashbake] RUN upper in tmpfs"));
+            }
+            (scratch, root, memory)
+        } else {
+            match mount_in(snapshots.retained) {
+                Ok((scratch, root)) => (scratch, root, snapshots.retained),
+                // A container's own overlay can serve as lowerdir but Linux may
+                // reject it as upperdir. Reuse the worker's bounded tmpfs for the
+                // writable tree in that case, before starting any command.
+                Err(e)
+                    if matches!(
+                        e.downcast_ref::<nix::errno::Errno>(),
+                        Some(nix::errno::Errno::EINVAL | nix::errno::Errno::EOPNOTSUPP)
+                    ) && snapshots.ephemeral.is_some() =>
+                {
+                    let _fallback = crate::timing::start("retry OverlayFS with tmpfs upperdir");
+                    let mem = snapshots.ephemeral.unwrap();
+                    let (scratch, root) = mount_in(mem).context(e)?;
+                    (scratch, root, mem)
+                }
+                Err(e) => return Err(e),
+            }
+        };
+        let bundle = snapshots.bundle()?;
+        let private = scratch.path().join("private");
         fs::create_dir(&private)?;
         // Keep secrets, SSH forwarding sockets and the OCI environment off
         // disk, even if a worker is killed before its scratch directory closes.
@@ -1188,10 +1476,11 @@ mod linux {
                 m.kind,
                 crate::mounts::Kind::Secret | crate::mounts::Kind::Ssh
             )
-        }) || run
-            .env
-            .keys()
-            .any(|k| k.to_ascii_uppercase().ends_with("_PROXY"));
+        }) || !run.proxy_env.is_empty()
+            || run
+                .env
+                .keys()
+                .any(|k| k.to_ascii_uppercase().ends_with("_PROXY"));
         let private_mount = if sensitive {
             mount(
                 Some("tmpfs"),
@@ -1200,10 +1489,11 @@ mod linux {
                 MsFlags::MS_NODEV | MsFlags::MS_NOSUID | MsFlags::MS_NOEXEC,
                 Some("mode=0700"),
             )?;
-            Some(Mounted(private.clone(), Vec::new()))
+            Some(Mounted(private.clone()))
         } else {
             None
         };
+        let mut config = spec(&root.0, bundle, &private, run)?;
         let attached = crate::mounts::attach(
             store,
             &root.0,
@@ -1218,18 +1508,9 @@ mod linux {
         fs::write(&config_path, serde_json::to_vec(&config)?)?;
         drop(prepare);
         let command = crate::timing::start("crun");
-        // crun may change ownership of the container's stdio descriptors to
-        // its USER. Never pass a caller's redirected file through to crun.
-        let (mut logs, output) = std::io::pipe()?;
-        let (errors, stderr) = if let Some(vertex) = run.log_vertex.as_deref() {
-            let (errors, writer) = std::io::pipe()?;
-            (Some((errors, vertex)), writer)
-        } else {
-            (None, output.try_clone()?)
-        };
-        let mut process = Command::new("crun")
-            .arg("--root")
-            .arg(dir.join("runtime"))
+        let mut cmd = Command::new("crun");
+        cmd.arg("--root")
+            .arg(bundle.join("runtime"))
             .arg(if run.resources.cgroups.is_empty() {
                 "--cgroup-manager=disabled"
             } else {
@@ -1238,42 +1519,22 @@ mod linux {
             .args(["run", "--config"])
             .arg(&config_path)
             .arg("--bundle")
-            .arg(dir)
+            .arg(bundle)
             .arg("step")
-            .current_dir(dir)
-            .stdin(std::process::Stdio::null())
-            // stdout may already be carrying a binary layer or an image ID.
-            .stdout(output)
-            .stderr(stderr)
-            .spawn()
-            .context("install crun to execute RUN")?;
-        let copy = if let Some((errors, vertex)) = errors {
-            std::thread::scope(|scope| {
-                let err = scope.spawn(move || json_logs(errors, vertex, 2));
-                let out = json_logs(logs, vertex, 1);
-                out.and(err.join().expect("stderr forwarder panicked"))
-            })
-        } else {
-            let result = std::io::copy(&mut logs, &mut std::io::stderr().lock()).map(|_| ());
-            drop(logs);
-            result
-        };
-        let status = process.wait()?;
-        copy.context("forwarding RUN logs")?;
+            .current_dir(bundle);
+        let status = logged(cmd, run, |mut cmd| {
+            cmd.spawn().context("install crun to execute RUN")
+        })?;
         drop(command);
         let detach = crate::timing::start("unmount rootfs");
         drop(attached);
         drop(private_mount);
-        let lowers = root.1.clone();
         drop(root);
         drop(detach);
         if !status.success() {
             bail!("container command exited with {status}")
         }
-        let _elapsed = crate::timing::start("commit RUN layer");
-        let layer = diff(store, &dir.join("upper"), &lowers, run, &excluded)?;
-        scratch.close()?;
-        Ok(layer)
+        Ok((scratch, destination, excluded))
     }
 }
 #[cfg(target_os = "linux")]

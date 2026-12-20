@@ -7,7 +7,7 @@ use crate::{
     registry,
     rootfs::{Catalog, absolute, stage_files},
     runtime::{Executor, Run},
-    store::{Image, key},
+    store::{Image, Layer, key},
     vars::{Vars, expand, pairs, words},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -379,10 +379,14 @@ impl Stage {
     }
 }
 
+type Bases = Arc<Mutex<BTreeMap<(String, String), Arc<Mutex<Option<Image>>>>>>;
+
 struct Builder<'a> {
     files: ContextFiles<'a>,
     executor: Executor,
-    bases: Arc<Mutex<BTreeMap<(String, String), Image>>>,
+    bases: Bases,
+    jobs: usize,
+    transient: bool,
     no_cache: bool,
     options: &'a Build,
     globals: Vars,
@@ -395,9 +399,11 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn branch(&self) -> Self {
         Self {
-            executor: Executor::default(),
+            executor: Executor::for_build(self.jobs, self.transient),
             files: self.files,
             bases: self.bases.clone(),
+            jobs: self.jobs,
+            transient: self.transient,
             options: self.options,
             inputs: self.inputs,
             globals: self.globals.clone(),
@@ -408,12 +414,13 @@ impl Builder<'_> {
         }
     }
 
-    fn base(&self, name: &str, platform: &Platform, needs_rootfs: bool) -> Result<Image> {
+    fn base(&self, name: &str, platform: &Platform, runs: bool) -> Result<Image> {
         // Pin mutable tags once per invocation, even with multiple stages
         // or repeated --pull. A Docker socket probe can also be expensive.
         let k = (name.to_owned(), platform.to_string());
-        let mut bases = self.bases.lock().unwrap();
-        if let Some(image) = bases.get(&k) {
+        let slot = self.bases.lock().unwrap().entry(k).or_default().clone();
+        let mut pinned = slot.lock().unwrap();
+        if let Some(image) = pinned.as_ref() {
             return Ok(image.clone());
         }
         let image = if let Some(named) =
@@ -422,18 +429,242 @@ impl Builder<'_> {
         {
             named
         } else {
+            let mut store = self.files.store.clone();
+            store.lazy_push = store.registry_push && !runs;
             registry::base(
-                self.files.store,
+                &store,
                 name,
                 platform,
                 self.options.pull,
                 cli::offline(),
                 self.options.docker_source,
-                needs_rootfs.then_some(&self.executor),
+                (runs && crate::runtime::local_oci() && platform.os == "linux")
+                    .then_some(&self.executor),
             )?
         };
-        bases.insert(k, image.clone());
+        *pinned = Some(image.clone());
         Ok(image)
+    }
+
+    fn build_run(
+        &self,
+        stage: &Stage,
+        r: &parse_dockerfile::RunInstruction<'_>,
+        previous: &[OnceLock<Stage>],
+        names: &[Option<String>],
+        source_text: &str,
+    ) -> Result<Run> {
+        let env = stage.variables();
+        let devices = r
+            .options
+            .iter()
+            .filter(|o| o.name.value == "device")
+            .map(|o| {
+                o.value
+                    .as_ref()
+                    .map(|v| v.value.as_ref())
+                    .context("missing device selector")
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let resources = crate::resources::Resources::parse(
+            self.options,
+            flag(&r.options, "security").unwrap_or("sandbox"),
+            &devices,
+        )?;
+        let mut mounts = vec![];
+        let mut ssh_index = 0;
+        for o in r.options.iter().filter(|o| o.name.value == "mount") {
+            let raw = &o
+                .value
+                .as_ref()
+                .context("missing mount specification")?
+                .value;
+            let mut mount =
+                Mount::parse(&expand(raw, &env, stage.escape)?, stage.cwd(), ssh_index)?;
+            if mount.kind == Kind::Ssh {
+                ssh_index += 1;
+            }
+            if let Some(from) = &mount.from {
+                let layers = if let Some(i) = stage_id(names, from) {
+                    previous
+                        .get(i)
+                        .and_then(OnceLock::get)
+                        .context("invalid mount source stage")?
+                        .image
+                        .layers
+                        .clone()
+                } else {
+                    self.base(from, self.platform, true)?.layers
+                };
+                mount.seed = Some(layers);
+            } else if mount.kind == Kind::Bind || mount.kind == Kind::Cache && mount.source != "/" {
+                let source = if mount.source == "/" {
+                    "."
+                } else {
+                    &mount.source
+                };
+                let spec = Copy {
+                    sources: vec![source.into()],
+                    dest: "/input".into(),
+                    ..Default::default()
+                };
+                // Temporary bind input is not a Dockerfile output.
+                // Even a max cache export must not publish that tree.
+                let untracked = self.files.store.untracked();
+                let files = ContextFiles {
+                    store: &untracked,
+                    ..self.files
+                };
+                let (layer, _) = files.copy(
+                    &Image::empty(self.platform),
+                    &mut Catalog::default(),
+                    &spec,
+                    self.no_cache,
+                    None,
+                )?;
+                mount.seed = Some(vec![layer.blob]);
+                mount.source = "/input".into();
+            }
+            mounts.push(mount);
+        }
+        let (argv, script) = run_command(stage, r, source_text)?;
+        let run = Run {
+            resources,
+            inputs: Default::default(),
+            mounts,
+            log_vertex: None,
+            argv,
+            script,
+            cwd: stage.cwd().into(),
+            user: stage.user().into(),
+            network: if self.options.network == "none" {
+                "none".into()
+            } else {
+                flag(&r.options, "network")
+                    .unwrap_or(&self.options.network)
+                    .to_owned()
+            },
+            gzip_level: self.gzip_level,
+            env,
+            proxy_env: Default::default(),
+        };
+        run.validate(&stage.image, self.options)?;
+        Ok(run)
+    }
+
+    fn runs(
+        &self,
+        stage: &mut Stage,
+        ops: &[Op<'_>],
+        previous: &[OnceLock<Stage>],
+        names: &[Option<String>],
+        source_text: &str,
+        retain: bool,
+    ) -> Result<()> {
+        let mut runs = Vec::with_capacity(ops.len());
+        let mut cache_keys = Vec::with_capacity(ops.len());
+        for op in ops {
+            let Op::Run(r) = op else { unreachable!() };
+            let mut run = self.build_run(stage, r, previous, names, source_text)?;
+            let id = if ops.len() == 1 {
+                Some(run.cache_key(&stage.image)?)
+            } else {
+                None
+            };
+            run.prepare(self.options)?;
+            cache_keys.push(id);
+            runs.push(run);
+        }
+        let store = self.files.store;
+        let event = (self.options.progress == "rawjson").then(|| {
+            debug_assert_eq!(runs.len(), 1);
+            let id = cache_keys[0].as_ref().unwrap();
+            let vertex = format!("sha256:{id}");
+            runs[0].log_vertex = Some(vertex.clone());
+            let name = format!("RUN {}", runs[0].argv.join(" "));
+            let started = jiff::Timestamp::now().to_string();
+            if !self.options.quiet {
+                crate::cli::vertex(&vertex, &name, &started, false, None);
+            }
+            (vertex, name, started)
+        });
+        let cached = if self.no_cache || runs.len() > 1 {
+            None
+        } else {
+            debug_assert_eq!(runs.len(), 1);
+            store.cached_step(cache_keys[0].as_ref().unwrap())?
+        };
+        let completed = |image: &mut Image, run: &Run, layer: Layer, hit: bool| -> Result<()> {
+            let history = format!("RUN {}", run.argv.join(" "));
+            let history = history.trim_end();
+            image.append(&layer);
+            image.history(history, false)?;
+            if self.options.progress != "rawjson" {
+                self.options.log(format_args!(
+                    "[flashbake] {} {history}",
+                    if hit { "CACHED" } else { "BUILT" }
+                ));
+            }
+            Ok(())
+        };
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "aarch64", target_arch = "x86_64")
+        ))]
+        if crate::runtime::use_pod() && runs.len() > 1 {
+            crate::runtime::pod::batch(
+                store,
+                &mut stage.image,
+                &runs,
+                self.no_cache,
+                |image, run, layer, hit| {
+                    if !hit {
+                        store.remember(&run.cache_key(image)?, &layer)?;
+                    }
+                    completed(image, run, layer, hit)
+                },
+            )?;
+            stage.has_native_layer = true;
+            return Ok(());
+        }
+        let outcome = if let Some(hit) = cached {
+            completed(&mut stage.image, &runs[0], hit, true).map(|()| true)
+        } else {
+            self.executor
+                .launch(
+                    store,
+                    &mut stage.image,
+                    &runs,
+                    stage.base_layers,
+                    retain,
+                    |image, run, layer| {
+                        let id = run.cache_key(image)?;
+                        store.remember(&id, &layer)?;
+                        completed(image, run, layer, false)
+                    },
+                )
+                .map(|()| false)
+        };
+        if let Some((vertex, name, started)) = event
+            && !self.options.quiet
+        {
+            let action = match &outcome {
+                Ok(true) => "CACHED",
+                Ok(false) => "BUILT",
+                Err(_) => "ERROR",
+            };
+            let error = outcome.as_ref().err().map(|e| format!("{e:#}"));
+            crate::cli::vertex(
+                &vertex,
+                &format!("[flashbake] {action} {name}"),
+                &started,
+                true,
+                error.as_deref(),
+            );
+        }
+        outcome?;
+        stage.has_native_layer = true;
+        Ok(())
     }
     fn instruction(
         &self,
@@ -584,7 +815,7 @@ impl Builder<'_> {
                                 .context("invalid source stage")?;
                             (&src.image, src.has_native_layer)
                         } else {
-                            external = self.base(source, self.platform, false)?;
+                            external = self.base(source, self.platform, true)?;
                             (&external, false)
                         };
                     if source_image.windows() {
@@ -649,111 +880,16 @@ impl Builder<'_> {
                 });
                 if is_add { "ADD" } else { "COPY" }
             }
-            Op::Run(r) => {
-                let devices = r
-                    .options
-                    .iter()
-                    .filter(|o| o.name.value == "device")
-                    .map(|o| {
-                        o.value
-                            .as_ref()
-                            .map(|v| v.value.as_ref())
-                            .context("missing device selector")
-                    })
-                    .collect::<Result<Vec<_>>>()?;
-                let resources = crate::resources::Resources::parse(
-                    self.options,
-                    flag(&r.options, "security").unwrap_or("sandbox"),
-                    &devices,
+            Op::Run(_) => {
+                self.runs(
+                    stage,
+                    std::slice::from_ref(op),
+                    previous,
+                    names,
+                    source_text,
+                    false,
                 )?;
-                let mut mounts = vec![];
-                let mut ssh_index = 0;
-                for o in r.options.iter().filter(|o| o.name.value == "mount") {
-                    let raw = &o
-                        .value
-                        .as_ref()
-                        .context("missing mount specification")?
-                        .value;
-                    let mut mount =
-                        Mount::parse(&expand(raw, &env, stage.escape)?, stage.cwd(), ssh_index)?;
-                    if mount.kind == Kind::Ssh {
-                        ssh_index += 1;
-                    }
-                    if let Some(from) = &mount.from {
-                        let layers = if let Some(i) = stage_id(names, from) {
-                            previous
-                                .get(i)
-                                .and_then(OnceLock::get)
-                                .context("invalid mount source stage")?
-                                .image
-                                .layers
-                                .clone()
-                        } else {
-                            self.base(from, self.platform, false)?.layers
-                        };
-                        mount.seed = Some(layers);
-                    } else if mount.kind == Kind::Bind
-                        || mount.kind == Kind::Cache && mount.source != "/"
-                    {
-                        let source = if mount.source == "/" {
-                            "."
-                        } else {
-                            &mount.source
-                        };
-                        let spec = Copy {
-                            sources: vec![source.into()],
-                            dest: "/input".into(),
-                            ..Default::default()
-                        };
-                        // Temporary bind input is not a Dockerfile output.
-                        // Even a max cache export must not publish that tree.
-                        let untracked = self.files.store.untracked();
-                        let files = ContextFiles {
-                            store: &untracked,
-                            ..self.files
-                        };
-                        let (layer, _) = files.copy(
-                            &Image::empty(self.platform),
-                            &mut Catalog::default(),
-                            &spec,
-                            self.no_cache,
-                            Some(1),
-                        )?;
-                        mount.seed = Some(vec![layer.blob]);
-                        mount.source = "/input".into();
-                    }
-                    mounts.push(mount);
-                }
-                let (argv, script) = run_command(stage, r, source_text)?;
-                let run = Run {
-                    resources,
-                    inputs: Default::default(),
-                    mounts,
-                    log_vertex: None,
-                    argv,
-                    script,
-                    cwd: stage.cwd().into(),
-                    user: stage.user().into(),
-                    network: if self.options.network == "none" {
-                        "none".into()
-                    } else {
-                        flag(&r.options, "network")
-                            .unwrap_or(&self.options.network)
-                            .to_owned()
-                    },
-                    gzip_level: self.gzip_level,
-                    env,
-                };
-                text = run.argv.join(" ");
-                result = Some(run.execute(
-                    &self.executor,
-                    self.files.store,
-                    &stage.image,
-                    stage.base_layers,
-                    self.no_cache,
-                    self.options,
-                )?);
-                "RUN"
+                return Ok(());
             }
             op => stage.metadata(op, &env)?,
         };
@@ -921,7 +1057,18 @@ pub fn build(
         .iter()
         .map(|platform| plan(files, opts, dockerfile, inputs, platform, text))
         .collect::<Result<Vec<_>>>()?;
-    plans.into_iter().map(|solve| solve()).collect()
+    if plans.len() <= 1 {
+        return plans.into_iter().map(|solve| solve()).collect();
+    }
+    let mut jobs: Vec<_> = plans.into_iter().map(|solve| (Some(solve), None)).collect();
+    let limit = crate::parallel::cores().min(4);
+    crate::parallel::try_for_each(jobs.iter_mut(), limit, |(solve, out)| {
+        *out = Some(solve.take().unwrap()()?);
+        Ok(())
+    })?;
+    jobs.into_iter()
+        .map(|(_, out)| out.context("missing platform build result"))
+        .collect()
 }
 
 fn plan<'a, 'src: 'a>(
@@ -931,7 +1078,7 @@ fn plan<'a, 'src: 'a>(
     inputs: &'a crate::sources::Inputs,
     platform: &'a Platform,
     text: &'a str,
-) -> Result<impl FnOnce() -> Result<Image> + 'a> {
+) -> Result<impl FnOnce() -> Result<Image> + Send + 'a> {
     let store = files.store;
     let escape = dockerfile
         .parser_directives
@@ -939,7 +1086,15 @@ fn plan<'a, 'src: 'a>(
         .as_ref()
         .map_or('\\', |d| d.value.value);
     let supplied = opts.args();
-    let executor = Executor::default();
+    let jobs = std::env::var("FLASHBAKE_JOBS")
+        .ok()
+        .map(|n| n.parse::<usize>())
+        .transpose()?
+        .unwrap_or_else(|| crate::parallel::cores().min(4));
+    ensure!(jobs > 0, "FLASHBAKE_JOBS must be positive");
+    let transient =
+        opts.docker_source || std::env::var("FLASHBAKE_SNAPSHOTTER").as_deref() == Ok("tmpfs");
+    let mut executor = Executor::for_build(1, transient);
     let host = if dockerfile
         .instructions
         .iter()
@@ -962,18 +1117,6 @@ fn plan<'a, 'src: 'a>(
         )?;
     }
     let export_level = opts.exports()?[0].gzip_level;
-    let b = Builder {
-        executor,
-        bases: Arc::default(),
-        no_cache: opts.no_cache,
-        files,
-        options: opts,
-        inputs,
-        globals,
-        supplied,
-        gzip_level: export_level,
-        platform,
-    };
     let stages: Vec<_> = dockerfile.stages().collect();
     ensure!(!stages.is_empty(), "Dockerfile requires a FROM instruction");
     let names: Vec<_> = stages
@@ -988,12 +1131,18 @@ fn plan<'a, 'src: 'a>(
     ensure!(target < stages.len(), "target stage out of range");
     let bases: Vec<String> = stages
         .iter()
-        .map(|s| expand(&s.from.image.value, &b.globals, escape))
+        .map(|s| expand(&s.from.image.value, &globals, escape))
         .collect::<Result<_>>()?;
     let mut used = BTreeSet::from([target]);
     let mut exported = vec![false; stages.len()];
     let mut runs = vec![false; stages.len()];
+    let mut child_runs = vec![false; stages.len()];
     let mut deps = vec![BTreeSet::new(); stages.len()];
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    let mut preparation = None;
     let mut initial = vec![None; stages.len()];
     let mut triggers = vec![Vec::<String>::new(); stages.len()];
     let mut uncached = vec![opts.no_cache; stages.len()];
@@ -1004,7 +1153,101 @@ fn plan<'a, 'src: 'a>(
         uncached[id] = true;
     }
     exported[target] = true;
-    let transient = std::env::var("FLASHBAKE_SNAPSHOTTER").as_deref() == Ok("tmpfs");
+    // Static pass first so we can size per-worker tmpfs budgets to actual DAG
+    // width and pull distinct external bases in parallel when snapshots live
+    // on shared disk. Any extra stage from an inherited ONBUILD is handled below.
+    let mut static_used = BTreeSet::from([target]);
+    let mut static_runs = vec![false; stages.len()];
+    let mut static_deps = vec![BTreeSet::new(); stages.len()];
+    for i in (0..=target).rev() {
+        if !static_used.contains(&i) {
+            continue;
+        }
+        static_runs[i] |= stages[i]
+            .instructions
+            .iter()
+            .any(|op| matches!(op, Op::Run(_)));
+        if let Some(j) = stage_id(&names[..i], &bases[i]) {
+            ensure!(j < i, "circular FROM");
+            static_runs[j] |= static_runs[i];
+            static_deps[i].insert(j);
+            static_used.insert(j);
+        }
+        for op in stages[i].instructions {
+            for source in dependencies(op) {
+                if let Some(j) = stage_id(&names, source) {
+                    ensure!(
+                        j < i,
+                        "invalid or circular stage dependency --from={source}"
+                    );
+                    static_deps[i].insert(j);
+                    static_used.insert(j);
+                }
+            }
+        }
+    }
+    let mut depth = vec![0usize; stages.len()];
+    let mut wave_width = vec![0usize; stages.len()];
+    for &i in &static_used {
+        depth[i] = static_deps[i]
+            .iter()
+            .map(|&j| depth[j] + 1)
+            .max()
+            .unwrap_or(0);
+        wave_width[depth[i]] += 1;
+    }
+    let width = wave_width.into_iter().max().unwrap_or(1);
+    let worker_count = if width > 1 { width.min(jobs) } else { 1 };
+    executor.configure(worker_count, transient);
+    let b = Builder {
+        executor,
+        bases: Arc::default(),
+        jobs: worker_count,
+        transient,
+        no_cache: opts.no_cache,
+        files,
+        options: opts,
+        inputs,
+        globals,
+        supplied,
+        gzip_level: export_level,
+        platform,
+    };
+    if !transient && !opts.docker_source {
+        let mut prefetch_keys = BTreeMap::<(String, String), (Platform, bool)>::new();
+        for &i in &static_used {
+            if stage_id(&names[..i], &bases[i]).is_some() {
+                continue;
+            }
+            let from_platform = flag(&stages[i].from.options, "platform")
+                .map(|p| expand(p, &b.globals, escape)?.parse::<Platform>())
+                .transpose()?;
+            let a = from_platform.unwrap_or_else(|| platform.clone());
+            if static_runs[i] {
+                require_worker(&a.os)?;
+            }
+            let wants = static_runs[i];
+            let key = (bases[i].clone(), a.to_string());
+            prefetch_keys
+                .entry(key)
+                .and_modify(|(_, p)| *p |= wants)
+                .or_insert((a, wants));
+        }
+        if prefetch_keys.len() > 1 {
+            let distinct: Vec<_> = prefetch_keys
+                .into_iter()
+                .map(|((name, _), (a, wants))| (b.branch(), name, a, wants))
+                .collect();
+            crate::parallel::try_for_each(
+                distinct.into_iter(),
+                jobs.min(4),
+                |(worker, name, a, wants)| {
+                    worker.base(&name, &a, wants)?;
+                    Ok(())
+                },
+            )?;
+        }
+    }
     // All references point backwards. Discover inherited triggers and their
     // extra dependencies while walking reachable stages in reverse order.
     // Finish this pass before executing any RUN.
@@ -1035,11 +1278,18 @@ fn plan<'a, 'src: 'a>(
             if runs[i] {
                 require_worker(&a.os)?;
             }
-            let prefetch = runs[i]
-                && !crate::runtime::remote::enabled()
-                && a.os == "linux"
-                && (opts.docker_source || !transient);
-            let mut stage = Stage::new(b.base(base, a, prefetch)?)?;
+            #[cfg(target_os = "linux")]
+            if runs[i] && uncached[i] {
+                b.executor.prestart(store)?;
+            }
+            let mut stage = Stage::new(b.base(base, a, runs[i])?)?;
+            #[cfg(all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ))]
+            if runs[i] && preparation.is_none() {
+                preparation = crate::rootfs::pod::prepare(store, &stage.image);
+            }
             let inherited = &stage.image.config["config"]["OnBuild"];
             if !inherited.is_null() {
                 for raw in inherited.as_array().context("invalid base OnBuild")? {
@@ -1080,6 +1330,7 @@ fn plan<'a, 'src: 'a>(
         }
         if let Some(j) = parent {
             runs[j] |= runs[i];
+            child_runs[j] |= runs[i];
             exported[j] |= exported[i];
         } else if runs[i] {
             let stage = initial[i].as_ref().context("missing base")?;
@@ -1087,13 +1338,31 @@ fn plan<'a, 'src: 'a>(
         }
         used.extend(&deps[i]);
     }
-    Ok(move || {
-        let solve = |b: &mut Builder<'_>, i: usize, results: &[OnceLock<Stage>]| -> Result<Stage> {
-            b.gzip_level = if exported[i] {
-                export_level
+    let last_run: Vec<usize> = stages
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if child_runs[i] {
+                usize::MAX
             } else {
-                export_level.map(|_| 1)
-            };
+                s.instructions
+                    .iter()
+                    .rposition(|op| matches!(op, Op::Run(_)))
+                    .unwrap_or(0)
+            }
+        })
+        .collect();
+    Ok(move || {
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        let _preparation = preparation;
+        // Keep a stage on the pod root through its last RUN. Other workers
+        // can still resolve inputs and perform COPY before and after that span.
+        let pod_turn = std::sync::Mutex::new(());
+        let solve = |b: &mut Builder<'_>, i: usize, results: &[OnceLock<Stage>]| -> Result<Stage> {
+            b.gzip_level = if exported[i] { export_level } else { None };
             b.no_cache = uncached[i];
             let definition = &stages[i];
             let base = &bases[i];
@@ -1110,6 +1379,10 @@ fn plan<'a, 'src: 'a>(
                 .context("invalid image config")?
                 .remove("OnBuild");
             #[cfg(target_os = "linux")]
+            if runs[i] && uncached[i] {
+                b.executor.prestart(store)?;
+            }
+            #[cfg(target_os = "linux")]
             if let Some(first_run) = definition
                 .instructions
                 .iter()
@@ -1124,9 +1397,18 @@ fn plan<'a, 'src: 'a>(
             {
                 b.executor.prepare(store, &stage.image, stage.base_layers)?;
             }
+            let mut turn = None;
+            let pod = crate::runtime::use_pod();
             let mut catalog = Catalog::default();
             for raw in &triggers[i] {
                 let file = parse_trigger(raw)?;
+                if pod && turn.is_none() && matches!(file.instructions[1], Op::Run(_)) {
+                    turn = Some(
+                        pod_turn
+                            .lock()
+                            .map_err(|_| anyhow::anyhow!("pod stage failed"))?,
+                    );
+                }
                 b.instruction(
                     &mut stage,
                     &mut catalog,
@@ -1137,20 +1419,64 @@ fn plan<'a, 'src: 'a>(
                 )
                 .with_context(|| format!("stage {i}, inherited ONBUILD"))?;
             }
-            for (n, op) in definition.instructions.iter().enumerate() {
-                b.instruction(&mut stage, &mut catalog, op, &results[..i], &names, text)
-                    .with_context(|| format!("stage {i}, instruction {}", n + 1))?;
+            let ops = definition.instructions;
+            let last_command = if pod {
+                ops.iter().rposition(|op| matches!(op, Op::Run(_)))
+            } else {
+                None
+            };
+            if last_command.is_none() {
+                turn.take();
+            }
+            let mut n = 0;
+            while n < ops.len() {
+                let start = n;
+                n += 1;
+                if matches!(ops[start], Op::Run(_)) {
+                    if pod && turn.is_none() {
+                        turn = Some(
+                            pod_turn
+                                .lock()
+                                .map_err(|_| anyhow::anyhow!("pod stage failed"))?,
+                        );
+                    }
+                    if (b.no_cache || pod)
+                        && opts.progress != "rawjson"
+                        && !crate::runtime::remote::enabled()
+                    {
+                        // Each command carries a copy of the environment. Bound
+                        // the control message even for very long Dockerfiles.
+                        while n - start < 16 && matches!(ops.get(n), Some(Op::Run(_))) {
+                            n += 1;
+                        }
+                    }
+                    b.runs(
+                        &mut stage,
+                        &ops[start..n],
+                        &results[..i],
+                        &names,
+                        text,
+                        n - 1 < last_run[i],
+                    )
+                } else {
+                    b.instruction(
+                        &mut stage,
+                        &mut catalog,
+                        &ops[start],
+                        &results[..i],
+                        &names,
+                        text,
+                    )
+                }
+                .with_context(|| format!("stage {i}, instruction {}", start + 1))?;
+                if last_command == Some(n - 1) {
+                    turn.take();
+                }
             }
             Ok(stage)
         };
         // Ready stages share immutable results and pinned bases. Each concurrent
         // branch has a separate OCI worker and writable root filesystem.
-        let jobs = std::env::var("FLASHBAKE_JOBS")
-            .ok()
-            .map(|n| n.parse::<usize>())
-            .transpose()?
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(2, |n| n.get().min(4)));
-        ensure!(jobs > 0, "FLASHBAKE_JOBS must be positive");
         let pinned = b.bases.clone();
         let mut results = schedule(b, used, &deps, jobs, solve)?;
         let mut image = results[target]
@@ -1160,10 +1486,13 @@ fn plan<'a, 'src: 'a>(
         if crate::attest::Options::parse(opts)?.provenance.is_some() {
             image.evidence.recipe = crate::store::hash(text);
             image.evidence.build_platform = Some(host);
-            for ((name, platform), source) in pinned.lock().unwrap().iter() {
+            for ((name, platform), slot) in pinned.lock().unwrap().iter() {
                 if name == "scratch" {
                     continue;
                 }
+                let Some(source) = slot.lock().unwrap().clone() else {
+                    continue;
+                };
                 let digest = if let Some(digest) = &source.evidence.source {
                     digest.clone()
                 } else {
@@ -1184,6 +1513,9 @@ fn plan<'a, 'src: 'a>(
 }
 
 fn require_worker(os: &str) -> Result<()> {
+    if cfg!(target_os = "linux") {
+        crate::runtime::require_runtime()?;
+    }
     ensure!(os == "linux", RequiresBuildkit("Windows RUN"));
     ensure!(
         cfg!(target_os = "linux") || crate::runtime::remote::enabled(),

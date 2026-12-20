@@ -199,7 +199,20 @@ pub fn serve() -> Result<()> {
         for digest in missing {
             read_blob(&store, sources[digest.as_str()], &mut input)?;
         }
-        let layer = executor.launch(&store, &image, &run, base_layers)?;
+        let mut result = None;
+        let mut img = image;
+        executor.launch(
+            &store,
+            &mut img,
+            std::slice::from_ref(&run),
+            base_layers,
+            false,
+            |_, _, layer| {
+                result = Some(layer);
+                Ok(())
+            },
+        )?;
+        let layer = result.context("missing RUN layer")?;
         send(&mut output, &layer)?;
         write_blob(&store, &layer.blob, &mut output)?;
         output.flush()?;

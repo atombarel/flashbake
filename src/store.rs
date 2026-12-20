@@ -1,4 +1,5 @@
 //! Content store. A ref or cache record is published only after all its blobs.
+mod gzip;
 use crate::platform::Platform;
 use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::GzEncoder};
@@ -194,6 +195,13 @@ pub struct Store {
     pub root: PathBuf,
     _lease: std::sync::Arc<File>,
     pub steps: crate::cache::Steps,
+    /// Registry push can retain references to remote layers in local tags.
+    pub registry_push: bool,
+    /// A solve without RUN can also reuse trusted remote COPY records.
+    pub lazy_push: bool,
+    // A reference is registered by a registry manifest, never by an
+    // untrusted layer URL. Presence in this map is not local availability.
+    origins: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
 }
 impl Store {
     pub fn untracked(&self) -> Self {
@@ -208,11 +216,16 @@ impl Store {
     pub fn locked(exclusive: bool) -> Result<Self> {
         let root = match std::env::var_os("FLASHBAKE_CACHE") {
             Some(p) => PathBuf::from(p),
+            None if crate::runtime::use_pod() => PathBuf::from("/flashbake/store"),
             None => PathBuf::from(std::env::var_os("HOME").context("set FLASHBAKE_CACHE")?)
                 .join(".cache/flashbake"),
         }
         .join("v2");
-        fs::create_dir_all(&root)?;
+        Self::locked_in(&root, exclusive)
+    }
+
+    pub(crate) fn locked_in(root: &Path, exclusive: bool) -> Result<Self> {
+        fs::create_dir_all(root)?;
         let lease = File::options()
             .create(true)
             .truncate(false)
@@ -238,15 +251,50 @@ impl Store {
         Ok(Self {
             root: root.canonicalize()?,
             _lease: std::sync::Arc::new(lease),
+            registry_push: false,
+            lazy_push: false,
+            origins: Default::default(),
             steps: Default::default(),
         })
     }
 
+    pub fn remote(&self, d: &Descriptor, reference: &oci_client::Reference) {
+        self.origins
+            .lock()
+            .unwrap()
+            .insert(d.digest.clone(), reference.whole());
+    }
+    pub fn origin(&self, d: &Descriptor) -> Option<String> {
+        self.origins.lock().unwrap().get(&d.digest).cloned()
+    }
+    // Readers demand bytes. Existence checks, writes and mounts must never
+    // trigger a download (in particular while finishing the download itself).
     pub fn path(&self, desc: &Descriptor) -> Result<PathBuf> {
-        Ok(self.root.join(desc.path()?))
+        let path = self.root.join(desc.path()?);
+        if !self.has(desc)?
+            && let Some(source) = self.origin(desc)
+        {
+            ensure!(
+                !crate::cli::offline(),
+                "remote layer {} unavailable offline",
+                desc.digest
+            );
+            let image = crate::registry::reference(&source)?;
+            let registry = crate::registry_config::Registry::open(&image)?;
+            registry.retry(|| {
+                Ok(registry.client.auth(
+                    &image,
+                    &registry.auth,
+                    oci_client::RegistryOperation::Pull,
+                )?)
+            })?;
+            crate::registry::fetch(self, &registry, &image, desc)?;
+        }
+        Ok(path)
     }
     pub fn has(&self, desc: &Descriptor) -> Result<bool> {
-        Ok(fs::metadata(self.path(desc)?).is_ok_and(|m| m.is_file() && m.len() == desc.size))
+        Ok(fs::metadata(self.root.join(desc.path()?))
+            .is_ok_and(|m| m.is_file() && m.len() == desc.size))
     }
 
     pub fn read(&self, desc: &Descriptor) -> Result<Vec<u8>> {
@@ -267,9 +315,27 @@ impl Store {
             size: bytes.len() as u64,
         };
         if !self.has(&d)? {
-            atomic(&self.path(&d)?, bytes)?;
+            let mut tmp = NamedTempFile::new_in(self.root.join("work"))?;
+            tmp.write_all(bytes)?;
+            self.install(tmp, &d)?;
         }
         Ok(d)
+    }
+
+    // Replacing an identical blob can unlink its inode just as a concurrent
+    // tag is hard-linking it into an OCI layout. Publish each digest once.
+    fn install(&self, tmp: NamedTempFile, d: &Descriptor) -> Result<()> {
+        let path = self.root.join(d.path()?);
+        if let Err(e) = tmp.persist_noclobber(&path) {
+            if e.error.kind() != io::ErrorKind::AlreadyExists {
+                return Err(e.into());
+            }
+            if !self.has(d)? {
+                // Repair a truncated blob using the complete, verified file.
+                e.file.persist(path)?;
+            }
+        }
+        Ok(())
     }
 
     pub fn temp(&self) -> Result<BlobWriter> {
@@ -303,29 +369,57 @@ impl Store {
         }
         let tmp = writer.inner.into_inner().map_err(|e| e.into_error())?;
         if !self.has(&d)? {
-            tmp.persist(self.path(&d)?)?;
+            self.install(tmp, &d)?;
         }
         Ok(d)
     }
 
-    pub fn make_layer<F>(&self, gzip_level: Option<u8>, append: F) -> Result<Layer>
+    pub fn make_layer<F>(&self, gzip_level: Option<u8>, payload: u64, append: F) -> Result<Layer>
     where
-        F: FnOnce(&mut tar::Builder<&mut dyn Write>) -> Result<()>,
+        F: FnOnce(&mut LayerTar<'_>) -> Result<()>,
     {
+        self.encode_layer(gzip_level, payload, |sink| {
+            let mut tar = tar::Builder::new(sink);
+            append(&mut tar)?;
+            tar.into_inner()?;
+            Ok(())
+        })
+    }
+
+    pub(crate) fn encode_layer(
+        &self,
+        gzip_level: Option<u8>,
+        payload: u64,
+        write: impl FnOnce(&mut dyn LayerSink) -> Result<()>,
+    ) -> Result<Layer> {
         let mut blob = self.temp()?;
         let diff_id = if let Some(level) = gzip_level {
-            let mut encoder = GzEncoder::new(&mut blob, Compression::new(level.into()));
-            let mut uncompressed = DigestWriter::new(&mut encoder);
-            let mut tar = tar::Builder::new(&mut uncompressed as &mut dyn Write);
-            append(&mut tar)?;
-            tar.into_inner()?;
-            let digest = uncompressed.digest();
-            encoder.finish()?;
-            digest
+            let level = Compression::new(level.into());
+            let encode = |out: &mut dyn Write| -> Result<_> {
+                let mut uncompressed = DigestWriter::new(out);
+                write(&mut uncompressed)?;
+                Ok(uncompressed.digest())
+            };
+            if payload >= 2 * 1024 * 1024 {
+                // One gzip member with fixed deflate boundaries. Thread count
+                // changes throughput, never the bytes or the diff ID.
+                use gzp::{ZWriter, par::compress::ParCompressBuilder};
+                let mut encoder = ParCompressBuilder::<gzip::StableGzip>::new()
+                    .buffer_size(512 * 1024)?
+                    .num_threads(crate::parallel::cores().min(4))?
+                    .compression_level(level)
+                    .from_writer(blob);
+                let digest = encode(&mut encoder)?;
+                blob = encoder.finish()?;
+                digest
+            } else {
+                let mut encoder = GzEncoder::new(&mut blob, level);
+                let digest = encode(&mut encoder)?;
+                encoder.finish()?;
+                digest
+            }
         } else {
-            let mut tar = tar::Builder::new(&mut blob as &mut dyn Write);
-            append(&mut tar)?;
-            tar.into_inner()?;
+            write(&mut blob)?;
             blob.digest()
         };
         let media = if gzip_level.is_some() {
@@ -381,6 +475,21 @@ impl Store {
 }
 
 pub type BlobWriter = DigestWriter<BufWriter<NamedTempFile>>;
+// A native tar uses one entry per path. Record the start of the complete
+// entry (including any GNU long-name header) for direct reads from plain tar.
+pub type LayerTar<'a> = tar::Builder<&'a mut dyn LayerSink>;
+pub trait LayerSink: Write {
+    fn offset(&self) -> Option<u64> {
+        None
+    }
+}
+impl LayerSink for DigestWriter<&mut dyn Write> {}
+impl LayerSink for BlobWriter {
+    fn offset(&self) -> Option<u64> {
+        Some(self.bytes)
+    }
+}
+
 pub struct DigestWriter<W> {
     inner: W,
     sha: Sha256,

@@ -83,7 +83,7 @@ pub enum Action {
         /// Fetch one or more platforms, repeated or comma-separated.
         #[arg(long)]
         platform: Vec<String>,
-        /// Explicitly request extraction (the default on Linux).
+        /// Explicitly request extraction (the default with crun on Linux).
         #[arg(long)]
         unpack: bool,
         /// Fetch only metadata and compressed layers, without extracting them.
@@ -139,6 +139,8 @@ pub enum Action {
         dir: PathBuf,
         #[arg(long)]
         raw_json: bool,
+        #[arg(default_value_t = 1)]
+        workers: usize,
     },
 }
 
@@ -397,14 +399,26 @@ impl Build {
         }
     }
     pub fn exports(&self) -> Result<Vec<Export>> {
-        let exports = if self.output.is_empty() {
-            vec![Export::default()]
+        let mut exports = if self.output.is_empty() {
+            let mut out = Export::default();
+            if self.load && !self.push {
+                // The local daemon consumes tar directly. Explicit archives,
+                // compression choices and registry publications keep their encoding.
+                out.compression = "uncompressed".into();
+                out.gzip_level = None;
+            }
+            vec![out]
         } else {
             self.output
                 .iter()
-                .map(|s| Export::parse(s))
+                .enumerate()
+                .map(|(i, s)| Export::parse(s, i == 0 && self.push))
                 .collect::<Result<Vec<_>>>()?
         };
+        if exports.len() == 1 && self.load && !self.push && exports[0].kind == "store" {
+            exports[0].compression = "uncompressed".into();
+            exports[0].gzip_level = None;
+        }
         let mut dests = std::collections::HashSet::new();
         for dest in exports.iter().filter_map(|e| e.dest.as_ref()) {
             ensure!(
@@ -452,8 +466,9 @@ impl Default for Export {
 }
 
 impl Export {
-    pub fn parse(raw: &str) -> Result<Self> {
+    pub fn parse(raw: &str, push_flag: bool) -> Result<Self> {
         let mut out = Self::default();
+        let mut compression_set = false;
         if !raw.contains('=') {
             out.kind = if raw == "-" { "tar" } else { "local" }.into();
             out.dest = Some(raw.into());
@@ -466,7 +481,10 @@ impl Export {
                     "name" => out.names.extend(value.split(',').map(str::to_owned)),
                     "push" => out.push = value.parse()?,
                     "push-by-digest" => out.by_digest = value.parse()?,
-                    "compression" => out.compression = value.to_owned(),
+                    "compression" => {
+                        compression_set = true;
+                        out.compression = value.to_owned();
+                    }
                     "compression-level" => out.level = Some(value.parse()?),
                     "force-compression" => out.force = value.parse()?,
                     "oci-mediatypes" => out.oci = value.parse()?,
@@ -483,6 +501,15 @@ impl Export {
                     _ => bail!("unsupported output option {key}"),
                 }
             }
+        }
+        if !compression_set
+            && out.level.is_none()
+            && !out.push
+            && !push_flag
+            && out.dest.is_none()
+            && out.kind == "docker"
+        {
+            out.compression = "uncompressed".into();
         }
         out.gzip_level = match out.compression.as_str() {
             "gzip" | "estargz" => {
@@ -559,4 +586,41 @@ pub fn options(raw: &str) -> Result<Vec<String>> {
 
 pub fn offline() -> bool {
     std::env::var_os("FLASHBAKE_OFFLINE").is_some_and(|v| v == "1")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_implicit_local_daemon_outputs_skip_compression() {
+        let encoding = |args: &[&str]| {
+            let cli = Cli::try_parse_from(
+                ["flashbake", "build", "."]
+                    .into_iter()
+                    .chain(args.iter().copied()),
+            )
+            .unwrap();
+            let Action::Build(build) = cli.command else {
+                unreachable!()
+            };
+            build.exports().unwrap()[0].gzip_level
+        };
+        assert_eq!(encoding(&["--load"]), None);
+        assert_eq!(encoding(&["-o", "type=docker"]), None);
+        assert_eq!(encoding(&["-o", "type=docker,compression=gzip"]), Some(2));
+        assert_eq!(
+            encoding(&["-o", "type=docker,compression-level=7"]),
+            Some(7)
+        );
+        for args in [
+            &[][..],
+            &["--push"],
+            &["--load", "-o", "type=oci,dest=image.tar"],
+            &["-o", "type=docker,dest=image.tar"],
+            &["-o", "type=registry"],
+        ] {
+            assert_eq!(encoding(args), Some(2), "{args:?}");
+        }
+    }
 }

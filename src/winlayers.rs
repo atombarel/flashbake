@@ -34,7 +34,7 @@ pub fn logical(path: &Path) -> Option<PathBuf> {
     path.strip_prefix("Files").ok().map(Path::to_owned)
 }
 
-pub fn roots(tar: &mut tar::Builder<&mut dyn Write>) -> Result<()> {
+pub fn roots<W: Write>(tar: &mut tar::Builder<W>) -> Result<()> {
     for name in ["Hives", "Files"] {
         let mut h = tar::Header::new_gnu();
         h.set_uid(0);
@@ -49,8 +49,8 @@ pub fn roots(tar: &mut tar::Builder<&mut dyn Write>) -> Result<()> {
     Ok(())
 }
 
-pub fn header(
-    tar: &mut tar::Builder<&mut dyn Write>,
+pub fn header<W: Write>(
+    tar: &mut tar::Builder<W>,
     h: &mut tar::Header,
     dir: bool,
     acl: bool,

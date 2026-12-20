@@ -27,7 +27,7 @@ def sources():
                 and path.name != ".DS_Store"
             ):
                 yield path.relative_to(ROOT)
-    for name in (".gitignore", "Cargo.toml", "Cargo.lock", "README.md"):
+    for name in (".gitignore", "Cargo.toml", "Cargo.lock", "README.md", "README.fr.md"):
         yield Path(name)
 
 
@@ -42,7 +42,7 @@ def pack(stem, binary=None):
         files = [
             p
             for p in files
-            if p.parts[0] in ("examples", "README.md", "benchmarks", "ci", "docs")
+            if p.parts[0] in ("examples", "README.md", "README.fr.md", "benchmarks", "ci", "docs")
             or (p.parts[0] == "scripts" and p.name != "package.py")
         ]
     with (
@@ -71,7 +71,7 @@ def pack(stem, binary=None):
             add(
                 ROOT / rel,
                 rel,
-                rel.parts[0] == "scripts" and rel.suffix in (".py", ".sh"),
+                rel.parts[0] in ("scripts", "ci") and rel.suffix in (".py", ".sh"),
             )
     with tarfile.open(target) as packed:
         if binary:

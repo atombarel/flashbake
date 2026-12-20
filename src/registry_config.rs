@@ -172,6 +172,10 @@ fn transient(e: &anyhow::Error) -> bool {
     }
 }
 
+pub fn is_transient(err: &anyhow::Error) -> bool {
+    transient(err)
+}
+
 impl Registry {
     pub fn retry<T>(&self, mut operation: impl FnMut() -> Result<T>) -> Result<T> {
         for attempt in 0..self.retries {
