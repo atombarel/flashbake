@@ -22,7 +22,7 @@ which Kaniko options work. Only rely on that link at startup because
 
 Each Linux runner uses the freshly compiled Flashbake executable to build
 its own image with the native engine. Docker starts a disposable pod from the
-pinned v0.1.0 image with the new executable mounted read-only as its entrypoint.
+pinned v0.1.0 image with the new executable mounted read-only.
 The build has no Docker socket or privileged mode. Docker loads the resulting
 archive for smoke tests. Podman
 assembles the two original Flashbake archives for publication.
