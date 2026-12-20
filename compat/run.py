@@ -45,6 +45,20 @@ def metadata(image):
     }
 
 
+def file_digest(stream, name):
+    if "/__pycache__/" in name and name.endswith(".pyc"):
+        # PEP 552 timestamp-based caches embed the source mtime at bytes 8..11.
+        # Preserve the flags, source size, code, and all hash-based pyc headers.
+        header = stream.read(16)
+        if len(header) == 16 and header[2:8] == b"\r\n\0\0\0\0":
+            header = header[:8] + bytes(4) + header[12:]
+        digest = hashlib.sha256(header)
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+        return digest.hexdigest()
+    return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def manifest(archive, paths):
     entries = {}
     with tarfile.open(archive, "r|") as stream:
@@ -55,7 +69,7 @@ def manifest(archive, paths):
             digest = None
             if member.isfile():
                 with stream.extractfile(member) as f:
-                    digest = hashlib.file_digest(f, "sha256").hexdigest()
+                    digest = file_digest(f, name)
             entries[name] = (
                 member.type.decode(),
                 member.uid,
@@ -114,6 +128,7 @@ def probe_http(tag, token, port, case, log):
             "--security-opt=no-new-privileges",
             "-p",
             f"127.0.0.1::{port}",
+            *(["--user", project["user"]] if "user" in project else []),
             *("--cap-add=" + cap for cap in project.get("caps", [])),
             *("--env=" + value for value in project.get("env", [])),
             tag,
@@ -221,6 +236,13 @@ def evaluate(engine, case, context, tmp, log, binary, target):
             )
 
 
+def only_bytes_differ(diff):
+    return bool(diff) and all(
+        path.startswith("/") and left and right and left[0] == "0" and left[:-1] == right[:-1]
+        for path, (left, right) in diff.items()
+    )
+
+
 def run(case, opts):
     row = {
         "name": case.name,
@@ -246,10 +268,23 @@ def run(case, opts):
             return row
         log.write((context / "Dockerfile").read_text() + "\n")
         results = []
-        for engine in ("buildkit", "native"):
+        # A compiler can embed build times or random IDs. Only repeat the
+        # expensive reference when the two engines differ in file bytes alone.
+        for engine in ("buildkit", "native", "reference-repeat"):
+            if engine == "reference-repeat":
+                (ref, files), (actual, native_files) = results
+                diff = {**differences(ref, actual), **differences(files, native_files)}
+                row.update(status="diff" if diff else "pass", files=len(files), changes=len(diff))
+                if not diff:
+                    break
+                log.write(json.dumps(diff, indent=2) + "\n")
+                row["sample"] = list(diff)[:10]
+                if case.suite != "official" or not only_bytes_differ(diff):
+                    break
             start = time.monotonic()
             try:
-                results.append(evaluate(engine, case, context, tmp, log, opts.bin, opts.platform))
+                builder = "buildkit" if engine == "reference-repeat" else engine
+                results.append(evaluate(builder, case, context, tmp, log, opts.bin, opts.platform))
             except (
                 OSError,
                 ValueError,
@@ -258,16 +293,23 @@ def run(case, opts):
                 subprocess.SubprocessError,
             ) as error:
                 log.write(str(error) + "\n")
-                row.update(status=engine + "-error", error=str(error))
+                if engine == "reference-repeat":
+                    row["error"] = f"BuildKit repeat failed: {error}"
+                else:
+                    row.update(status=engine + "-error", error=str(error))
                 return row
             finally:
                 row["seconds"][engine] = round(time.monotonic() - start, 2)
-        (ref, files), (actual, native_files) = results
-        diff = {**differences(ref, actual), **differences(files, native_files)}
-        row.update(status="diff" if diff else "pass", files=len(files), changes=len(diff))
-        if diff:
-            log.write(json.dumps(diff, indent=2))
-            row["sample"] = list(diff)[:10]
+        if len(results) == 3:
+            repeated, repeated_files = results[2]
+            variance = {**differences(ref, repeated), **differences(files, repeated_files)}
+            log.write("BuildKit repeat differences\n" + json.dumps(variance, indent=2))
+            row["reference_changes"] = len(variance)
+            if only_bytes_differ(variance) and diff.keys() <= variance.keys():
+                row.update(
+                    status="variable",
+                    error="BuildKit also produced different bytes on the same paths in a second uncached build. Exact parity is unverified.",
+                )
     return row
 
 

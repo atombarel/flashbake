@@ -632,6 +632,7 @@
     "args": [
       "php",
       "/var/www/html/maintenance/run.php",
+      "update",
       "--help"
     ]
   },
@@ -677,7 +678,8 @@
       "php",
       "-r",
       "require \"/usr/src/matomo/core/Version.php\";if(!extension_loaded(\"pdo_mysql\")) exit(1);echo \"matomo=\".Piwik\\Version::VERSION;"
-    ]
+    ],
+    "user": "www-data"
   },
   "official-nextcloud": {
     "label": "Nextcloud",
@@ -747,10 +749,10 @@
   },
   "official-chronograf": {
     "label": "Chronograf",
-    "stack": "1.11-alpine · Observability and data processing",
+    "stack": "1.11 · Observability and data processing",
     "repo": "influxdata/influxdata-docker",
     "ref": "ed35c92fef6c5e6358dbea3bfccb8882a059162d",
-    "context": "chronograf/1.11/alpine",
+    "context": "chronograf/1.11",
     "sha256": "1fb61940af8de77b5bf71274d6d818853f1b765c048b8d721df3cf55e1c0cfb7",
     "original": true,
     "quick": false,
@@ -764,16 +766,14 @@
     "args": [],
     "port": 8888,
     "endpoint": "/chronograf/v1/sources",
-    "env": [
-      "CHRONOGRAF_AS_ROOT=true"
-    ]
+    "user": "chronograf"
   },
   "official-kapacitor": {
     "label": "Kapacitor",
-    "stack": "1.8-alpine · Observability and data processing",
+    "stack": "1.8 · Observability and data processing",
     "repo": "influxdata/influxdata-docker",
     "ref": "9dbc2df1c6c787631525bb81f27bfb98f1cd7ec6",
-    "context": "kapacitor/1.8/alpine",
+    "context": "kapacitor/1.8",
     "sha256": "a33991ec8a65b5c399af7467186744f4a35d47ea79a72180074a632ebdc9f19f",
     "original": true,
     "quick": false,
@@ -1070,10 +1070,10 @@
   },
   "official-gradle": {
     "label": "Gradle",
-    "stack": "9.9.4-jdk25-alpine · Build and packaging",
+    "stack": "9.9.4-jdk25-noble · Build and packaging",
     "repo": "gradle/docker-gradle",
     "ref": "21223c9bb0b9455b1d2e198c0393d9a7646c98d1",
-    "context": "jdk25-alpine",
+    "context": "jdk25-noble",
     "sha256": "b600f2abdcd4c2167c35287b7fec97480072e80aff874971bc68cca49ceb9993",
     "original": true,
     "quick": false,
@@ -1087,7 +1087,8 @@
       "sh",
       "-ec",
       "cd /tmp;touch settings.gradle;echo 'tasks.register(\"sum\") { doLast { println(\"gradle=\"+(40+2)) } }' >build.gradle;gradle --no-daemon --offline sum"
-    ]
+    ],
+    "user": "gradle"
   },
   "official-composer": {
     "label": "Composer",

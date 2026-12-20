@@ -108,6 +108,9 @@ forces FLASHBAKE_ENGINE=native. Docker loads both images under unique temporary
 tags. The runner compares selected image configuration, then exports each
 stopped container and reads its tar stream without extracting it. It compares
 paths, entry types, numeric ownership, modes, link targets and SHA-256 contents.
+Timestamp-based Python caches under `__pycache__` have their four-byte
+source mtime zeroed for comparison. Source sizes, bytecode and hash-based
+cache headers remain part of the digest.
 An empty entrypoint list and a missing entrypoint both mean no executable is set.
 The standard arm64 variant v8 is equivalent to an omitted variant. Timestamps,
 layer boundaries, history, extended attributes and volume contents are outside
@@ -115,6 +118,12 @@ the comparison. Docker export reflects Docker's merged view. Some examples
 scope file checks to application directories to exclude unrelated mutable
 system files. The report records the selected paths. The runtime probe checks each image independently.
 Only cases with a port perform live HTTP probes.
+
+When only regular file contents differ in an official image, a second uncached
+BuildKit build tests reproducibility. A `variable` result means the same paths
+also changed between reference builds. It remains outside the passing score and
+fails the strict check. A missing path, metadata change or configuration
+difference always counts as a difference.
 
 Base tags can move. Check the build logs and resolved bases before attributing
 a difference to the builder. Times include image loading, inspection, export

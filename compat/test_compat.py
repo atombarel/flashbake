@@ -143,6 +143,48 @@ class CompatibilityTests(unittest.TestCase):
         self.assertEqual(metadata(image), metadata(dict(image, Variant="v8")))
         self.assertNotEqual(metadata(image), metadata(dict(image, Variant="v9")))
 
+    def test_python_bytecode(self):
+        from run import file_digest
+
+        def digest(stamp, flags=0, size=6, code=b"code", name="/__pycache__/a.pyc"):
+            header = b"xx\r\n" + b"".join(v.to_bytes(4, "little") for v in (flags, stamp, size))
+            return file_digest(io.BytesIO(header + code), name)
+
+        self.assertEqual(digest(1), digest(2))
+        self.assertNotEqual(digest(1, flags=3), digest(2, flags=3))
+        self.assertNotEqual(digest(1), digest(1, size=7))
+        self.assertNotEqual(digest(1), digest(1, code=b"other"))
+        self.assertNotEqual(digest(1, name="/data"), digest(2, name="/data"))
+
+    def test_reference_repeat(self):
+        from unittest.mock import patch
+
+        from run import run
+
+        def result(digest, mode=0o755):
+            return {}, {"/binary": ("0", 0, 0, mode, "", digest)}
+
+        for native, repeat, state, builds in [
+            (result("a"), result("x"), "pass", 2),
+            (result("b"), result("a"), "diff", 3),
+            (result("b"), result("c"), "variable", 3),
+            (result("b", 0o700), result("b"), "diff", 2),
+            (result("b"), result("b", 0o700), "diff", 3),
+        ]:
+            with tempfile.TemporaryDirectory() as work:
+                root = Path(work)
+                (root / "Dockerfile").write_text("FROM scratch")
+                opts = Namespace(out=root, platform="linux/amd64", bin="test")
+                with (
+                    patch("run.materialize", return_value=root),
+                    patch("run.evaluate", side_effect=[result("a"), native, repeat]) as evaluate,
+                ):
+                    row = run(Case("sample", "official"), opts)
+                    self.assertEqual(row["status"], state)
+                    self.assertEqual(evaluate.call_count, builds)
+                    if builds == 3:
+                        self.assertEqual(evaluate.call_args.args[0], "buildkit")
+
     def test_manifest(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "root.tar"
