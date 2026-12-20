@@ -1,0 +1,20 @@
+{
+  "date": "2026-12-20",
+  "cluster": "Single-node RKE2 v1.34.2+rke2r1, containerd 2.1.5-k3s1, Linux amd64, 12 CPU, 32 GB RAM, 32 GiB single-replica Longhorn SSD volume, local image filesystem",
+  "measurement": "Build and push wall seconds inside a fresh pod. No CPU quota or artificial I/O limit for reference. CPU request 500m, memory limit 8 GiB. Separate cpu4 series has a four-CPU quota. Bytes written cover job cgroup writes to the Longhorn device at exit. Image size sums compressed layers. Null means unavailable.",
+  "versions": {
+    "flashbake": {
+      "version": "0.1.0",
+      "commit": "d73cc734124f04fb77e87e7fa69c813018e73760",
+      "sha256": "f85c9cc87774d01e890fa85f907bdb9eb6dde8c39eddd19f3ec74ed529a911cf",
+      "provenance": "Measured before commit. Rebuilt the crate from a git archive of this commit with cached dependencies and rustc 1.100.1, x86_64-unknown-linux-musl, release, LTO disabled. Binary SHA-256 matched the executable in the pod."
+    },
+    "dind": "Docker Engine and CLI 29.10.2, buildx v0.39.1, docker driver",
+    "buildkit": "buildkitd and buildctl v0.35.2 (44bd8481ac316b532d5514834d7796cfcd1f4ec6)",
+    "kaniko": {
+      "revision": "3673df7a4880953bf5274f588b7f09da3f2f00af",
+      "sha256": "2a549bf7d35ee59c8660b4de863a6cfcdf1cbfa691e81d85952154d6e9febaf7",
+      "provenance": "Chainguard fork. Anonymous image access returned HTTP 403. Built unmodified cmd/executor with Go 1.26.8, linux/amd64, CGO disabled."
+    }
+  }
+}

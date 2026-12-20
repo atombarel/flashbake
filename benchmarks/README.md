@@ -1,130 +1,154 @@
-# Flashbake et Docker BuildKit sur Linux x86-64
+# Building and pushing images on Kubernetes
 
-[Graphique interactif hors ligne](report.html) · [Protocole et vérifications](method.md)
+[Français](README.fr.md) · [Reproduce](kubernetes/README.md) · [Results and ranges](kubernetes/results.json)
 
-2160 builds mesurés le 2026-12-19, avec 20 passages par moteur dans chaque cellule. Les colonnes donnent la médiane et le p95 en millisecondes. Le facteur divise la médiane Docker par la médiane Flashbake.
+Flashbake had the lowest median for all six source changes. With no changes, BuildKit with a registry cache was fastest for npm, Go, Python and Debian. Flashbake with a registry cache was fastest for prebuilt Node.js and the static site.
 
-Machine de test sous Linux 7.0.14-25-pve, AMD Ryzen 7 5800X 8-Core Processor, 4 vCPU. Docker 29.10.2, Buildx v0.39.1, BuildKit v0.35.2, crun version 1.21. Binaire mesuré `sha256:02c7c24f5fbfe6ae05452f81cb4c528f0bd037480c603b8da21402f5badf6d08`.
+Each build ran alone in a fresh pod with no CPU quota. **Bold** marks the lowest median in each column. The first three rows use default cache settings. The remaining rows use a registry cache.
 
-Les sept premiers cas utilisent Alpine. Les autres utilisent l’image Node officielle. Les temps comprennent le démarrage du processus et la sortie demandée. Les données restent propres à ces Dockerfiles, à cette machine et à ces versions.
+## Packaging a prebuilt Node.js app (COPY only)
 
-Une [série complémentaire de 300 builds Flashbake](memory.md) mesure l’effet de la RAM et le coût de la préextraction.
+Median seconds per build and push · 3 samples per cell.
 
-## Premier build avec la base seule
+| Engine | Cold | Source changed | Unchanged | Dependencies changed |
+|---|---:|---:|---:|---:|
+| Docker-in-Docker | 62.30 | 60.76 | 61.24 | 60.74 |
+| Kaniko | 56.06 | 55.94 | 55.55 | 56.36 |
+| Flashbake | **9.78** | 9.35 | 7.46 | 9.82 |
+| BuildKit + registry cache | 49.85 | 53.67 | 7.21 | 52.75 |
+| BuildKit + registry cache + `COPY --link` | 28.58 | 24.96 | 7.27 | 28.99 |
+| Kaniko + registry cache | 63.69 | 63.56 | 63.64 | 63.61 |
+| Flashbake + registry cache | 9.96 | **7.00** | **3.94** | **8.28** |
 
-Chaque colonne compte des scénarios distincts. Un p95 sous 50 ms indique que 95 % des durées observées sont sous ce seuil. La dernière colonne signale les cas où la médiane de Docker est meilleure.
+Ubuntu 24.04 with Node.js 22 and build tools, about 597 MB unpacked. The context included 425 MB of restored dependencies in 32,186 files. The Dockerfile copies `node_modules`, then the whole context. The dependency edit changes a marker in that tree. BuildKit’s best source-change result used `COPY --link` on both instructions.
 
-| Sortie | Médiane Flashbake < 50 ms | p95 Flashbake < 50 ms | Docker plus rapide |
-| --- | ---: | ---: | --- |
-| Archive OCI | 6/9 | 6/9 | Aucun cas |
-| Image chargée dans Docker | 0/9 | 0/9 | Aucun cas |
-| Base initiale dans Docker seul | 0/9 | 0/9 | Node, 2 RUN · npm ci + build |
+## Node.js with npm ci
 
-## Archive OCI
+Median seconds per build and push · 3 samples per cell.
 
-Chaque commande écrit une archive OCI gzip complète. Flashbake tourne sans privilèges et sans accès à Docker.
+| Engine | Cold | Source changed | Unchanged | Dependencies changed |
+|---|---:|---:|---:|---:|
+| Docker-in-Docker | 7.44 | 7.18 | 7.06 | 6.93 |
+| Kaniko | 6.96 | 7.16 | 6.98 | 7.05 |
+| Flashbake | **2.29** | 2.30 | 2.26 | **2.29** |
+| BuildKit + registry cache | 7.02 | 4.93 | **0.33** | 5.93 |
+| Kaniko + registry cache | 7.11 | 4.14 | 4.03 | 7.01 |
+| Flashbake + registry cache | 2.32 | **0.75** | 0.72 | 2.39 |
 
-### Base en cache, aucune étape
+Node.js 22 slim installs the locked Express, Axios and Lodash tree before copying the server. The dependency change adds Chalk.
 
-| Scénario | Flashbake p50 | Flashbake p95 | Docker p50 | Docker p95 | Facteur |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| COPY --link 8 o | 4,5 | 4,9 | 358,4 | 387,5 | 79,5× |
-| COPY 8 o | 20,2 | 21,2 | 364,1 | 403,6 | 18,1× |
-| COPY 1 Mio | 31,0 | 32,4 | 405,4 | 419,3 | 13,1× |
-| COPY 256 fichiers | 28,2 | 31,0 | 442,2 | 490,8 | 15,7× |
-| RUN echo | 36,0 | 37,4 | 417,5 | 461,3 | 11,6× |
-| Multi-stage | 45,4 | 48,6 | 637,1 | 687,6 | 14,0× |
-| 30 instructions | 95,2 | 102,1 | 2056,2 | 2229,6 | 21,6× |
-| Node, 2 RUN | 468,5 | 491,0 | 1351,0 | 1476,0 | 2,9× |
-| npm ci + build | 948,4 | 1002,6 | 1895,8 | 1942,0 | 2,00× |
+## Go multi-stage to distroless
 
-### Rebuild à chaud
+Median seconds per build and push · 3 samples per cell.
 
-| Scénario | Flashbake p50 | Flashbake p95 | Docker p50 | Docker p95 | Facteur |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| COPY --link 8 o | 4,2 | 4,3 | 223,0 | 237,2 | 53,7× |
-| COPY 8 o | 4,5 | 5,4 | 223,8 | 264,7 | 49,4× |
-| COPY 1 Mio | 5,6 | 6,6 | 235,6 | 258,0 | 41,8× |
-| COPY 256 fichiers | 7,8 | 11,0 | 225,4 | 247,3 | 28,8× |
-| RUN echo | 4,1 | 4,6 | 222,9 | 231,9 | 53,7× |
-| Multi-stage | 4,9 | 5,3 | 232,9 | 253,1 | 47,6× |
-| 30 instructions | 5,4 | 5,7 | 356,2 | 398,8 | 65,9× |
-| Node, 2 RUN | 29,2 | 33,1 | 874,4 | 938,3 | 30,0× |
-| npm ci + build | 33,4 | 37,0 | 889,8 | 975,7 | 26,6× |
+| Engine | Cold | Source changed | Unchanged | Dependencies changed |
+|---|---:|---:|---:|---:|
+| Docker-in-Docker | 19.54 | 19.83 | 19.47 | 19.76 |
+| Kaniko | 25.67 | 25.96 | 25.50 | 25.66 |
+| Flashbake | **7.36** | **7.17** | 7.15 | **7.48** |
+| BuildKit + registry cache | 22.40 | 21.18 | **0.45** | 21.29 |
+| Kaniko + registry cache | 25.70 | 25.66 | 14.90 | 25.63 |
+| Flashbake + registry cache | 8.16 | 8.07 | 1.55 | 8.00 |
 
-Mesures et traces [Alpine](linux-amd64-oci.json) et [Node](linux-amd64-node-oci.json).
+Go 1.24 compiles two small files with CGO disabled. Only the executable enters the distroless image. Either edit invalidates compilation.
 
-## Image chargée dans Docker
+## Python with pip
 
-Les deux commandes produisent une image locale utilisable par docker run. Au départ, chaque moteur possède la base.
+Median seconds per build and push · 3 samples per cell.
 
-### Base en cache, aucune étape
+| Engine | Cold | Source changed | Unchanged | Dependencies changed |
+|---|---:|---:|---:|---:|
+| Docker-in-Docker | 6.30 | 6.34 | 5.88 | 6.23 |
+| Kaniko | 5.66 | 5.67 | 5.66 | 5.86 |
+| Flashbake | 2.67 | 2.65 | 2.62 | **2.69** |
+| BuildKit + registry cache | 5.70 | 3.16 | **0.29** | 5.41 |
+| Kaniko + registry cache | 5.67 | 2.75 | 2.87 | 5.89 |
+| Flashbake + registry cache | **2.65** | **0.55** | 0.52 | 2.79 |
 
-| Scénario | Flashbake p50 | Flashbake p95 | Docker p50 | Docker p95 | Facteur |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| COPY --link 8 o | 123,0 | 193,8 | 446,0 | 492,4 | 3,6× |
-| COPY 8 o | 147,0 | 182,7 | 446,4 | 490,3 | 3,0× |
-| COPY 1 Mio | 138,8 | 147,1 | 371,7 | 433,8 | 2,7× |
-| COPY 256 fichiers | 149,6 | 172,8 | 423,9 | 506,2 | 2,8× |
-| RUN echo | 129,2 | 142,1 | 387,3 | 406,3 | 3,0× |
-| Multi-stage | 163,9 | 173,6 | 626,4 | 688,1 | 3,8× |
-| 30 instructions | 659,5 | 728,9 | 2270,4 | 2408,1 | 3,4× |
-| Node, 2 RUN | 612,1 | 657,7 | 751,3 | 815,7 | 1,23× |
-| npm ci + build | 1020,1 | 1038,7 | 1234,2 | 1317,1 | 1,21× |
+Python 3.12 slim installs Requests and then copies the script. The dependency change adds Click.
 
-### Rebuild à chaud
+## Debian with apt-get
 
-| Scénario | Flashbake p50 | Flashbake p95 | Docker p50 | Docker p95 | Facteur |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| COPY --link 8 o | 27,2 | 32,0 | 250,4 | 282,4 | 9,2× |
-| COPY 8 o | 27,9 | 32,7 | 230,4 | 270,6 | 8,3× |
-| COPY 1 Mio | 27,7 | 32,8 | 179,4 | 220,7 | 6,5× |
-| COPY 256 fichiers | 31,0 | 33,9 | 182,5 | 203,7 | 5,9× |
-| RUN echo | 27,5 | 32,1 | 181,8 | 226,2 | 6,6× |
-| Multi-stage | 28,6 | 32,3 | 194,8 | 217,6 | 6,8× |
-| 30 instructions | 39,4 | 42,6 | 244,8 | 294,9 | 6,2× |
-| Node, 2 RUN | 29,7 | 32,4 | 205,2 | 235,7 | 6,9× |
-| npm ci + build | 34,1 | 39,1 | 213,9 | 248,0 | 6,3× |
+Median seconds per build and push · 3 samples per cell.
 
-Mesures et traces [Alpine](linux-amd64-load.json) et [Node](linux-amd64-node-load.json).
+| Engine | Cold | Source changed | Unchanged | Dependencies changed |
+|---|---:|---:|---:|---:|
+| Docker-in-Docker | 19.93 | 20.11 | 20.19 | 19.96 |
+| Kaniko | 18.96 | 18.73 | 18.65 | 19.19 |
+| Flashbake | **14.77** | 14.79 | 14.88 | **15.21** |
+| BuildKit + registry cache | 16.80 | 4.08 | **0.21** | 16.72 |
+| Kaniko + registry cache | 19.26 | 6.76 | 6.82 | 19.82 |
+| Flashbake + registry cache | 14.93 | **1.30** | 1.27 | 15.73 |
 
-## Base initiale dans Docker seul
+Debian bookworm-slim installs Git, curl, certificates and Python, then copies a revision file. The dependency change adds jq.
 
-Au premier build, Flashbake récupère la base depuis Docker. Le temps inclut la récupération et le chargement de la nouvelle image dans Docker.
+## Static site
 
-### Base en cache, aucune étape
+Median seconds per build and push · 3 samples per cell.
 
-| Scénario | Flashbake p50 | Flashbake p95 | Docker p50 | Docker p95 | Facteur |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| COPY --link 8 o | 153,2 | 165,6 | 349,8 | 403,4 | 2,3× |
-| COPY 8 o | 171,1 | 185,7 | 355,3 | 404,5 | 2,1× |
-| COPY 1 Mio | 196,4 | 217,6 | 376,4 | 414,7 | 1,92× |
-| COPY 256 fichiers | 235,3 | 289,8 | 480,0 | 523,9 | 2,0× |
-| RUN echo | 167,0 | 216,3 | 389,0 | 433,1 | 2,3× |
-| Multi-stage | 202,8 | 220,9 | 630,6 | 658,2 | 3,1× |
-| 30 instructions | 703,7 | 772,2 | 2257,0 | 2396,5 | 3,2× |
-| Node, 2 RUN | 1099,4 | 1629,7 | 790,3 | 1070,3 | 0,72× |
-| npm ci + build | 1429,7 | 1548,3 | 1217,4 | 1258,0 | 0,85× |
+| Engine | Cold | Source changed | Unchanged | Dependencies changed |
+|---|---:|---:|---:|---:|
+| Docker-in-Docker | 0.91 | 0.91 | 0.89 | 0.87 |
+| Kaniko | 0.70 | 0.70 | 0.70 | 0.71 |
+| Flashbake | **0.21** | **0.20** | 0.18 | **0.20** |
+| BuildKit + registry cache | 0.70 | 0.68 | 0.20 | 0.66 |
+| Kaniko + registry cache | 0.73 | 0.69 | 0.36 | 0.76 |
+| Flashbake + registry cache | 0.23 | 0.24 | **0.11** | 0.24 |
 
-### Rebuild à chaud
+Alpine concatenates CSS and HTML in a real RUN. The final image starts from scratch. The two edits change HTML and CSS respectively.
 
-| Scénario | Flashbake p50 | Flashbake p95 | Docker p50 | Docker p95 | Facteur |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| COPY --link 8 o | 26,7 | 29,0 | 183,0 | 200,2 | 6,8× |
-| COPY 8 o | 27,9 | 30,3 | 184,5 | 200,3 | 6,6× |
-| COPY 1 Mio | 28,5 | 30,8 | 185,7 | 207,9 | 6,5× |
-| COPY 256 fichiers | 30,8 | 36,5 | 183,0 | 905,6 | 5,9× |
-| RUN echo | 27,9 | 31,4 | 183,5 | 203,5 | 6,6× |
-| Multi-stage | 29,9 | 34,9 | 204,8 | 215,6 | 6,9× |
-| 30 instructions | 37,7 | 41,4 | 242,4 | 266,0 | 6,4× |
-| Node, 2 RUN | 30,0 | 32,4 | 208,1 | 236,8 | 6,9× |
-| npm ci + build | 32,6 | 34,6 | 210,7 | 227,9 | 6,5× |
+![Source change by engine](kubernetes/source.svg)
 
-Mesures et traces [Alpine](linux-amd64-docker-base.json) et [Node](linux-amd64-node-docker-base.json).
+## Method
 
-## Manifestes Linux amd64 contrôlés
+On 20 December 2026 we ran 444 builds on one Linux amd64 RKE2 node with 12 CPUs, 32 GB RAM, containerd and a single-replica Longhorn SSD volume. Each pod requested 500 millicores and had an 8 GiB memory ceiling. No artificial I/O limit was applied. The largest observed memory peak was about 4 GB.
 
-- `alpine:3.22` · `sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63`
-- `node:24-alpine` · `sha256:315dfd2667ee8871f17e3ff68ceb3712a85c42f50356853103d1d341e7b5fb70`
+The clock starts inside the pod immediately before the build command and stops after push and cache export. Pod readiness and daemon startup are separate metrics. Each repetition uses its own repository and runs cold, source edit, identical rebuild, then dependency edit. Context files receive a best-effort page-cache eviction request before each build. Bases were mirrored once to an in-namespace registry. Package installs still used the network.
 
-> Note : les fichiers JSON bruts, `baseline/` et `legacy/` ont été produits avant le renommage du projet (ancien nom de travail « rivet »). Les données sont conservées telles quelles pour garder `inputs.sha256` valide.
+| Configuration | Execution and storage across all workloads |
+|---|---|
+| Docker-in-Docker | Privileged fresh daemon, Docker build then push, no cache import. Docker and containerd state on Longhorn. |
+| BuildKit | Privileged fresh standalone daemon, buildctl with push and registry cache in max mode. State on Longhorn. User namespace creation was denied in an ordinary pod. |
+| Flashbake | Default capabilities and RuntimeDefault seccomp. Store on Longhorn. COPY-only needs no root extraction. RUN executes in place on the local container layer. Registry cache in max mode for the cached rows. |
+| Kaniko | Same unprivileged pod settings. Unpacks locally even for COPY-only. Temporary files and /kaniko on Longhorn. Cached rows use a separate cache repository and full snapshots. COPY caching was left at its default. |
+
+All contexts, registry data and mounted temporary directories used Longhorn. On the first large Kaniko build the writable layer grew by 1.107 GB while node filesystem free space changed by less than 0.3 MB. This storage difference matters when comparing engines.
+
+### Versions and verification
+
+- Flashbake 0.1.0 at `d73cc734124f04fb77e87e7fa69c813018e73760`. A post-run rebuild from the commit matched the measured binary’s SHA-256 `f85c9cc87774d01e890fa85f907bdb9eb6dde8c39eddd19f3ec74ed529a911cf`.
+- Docker Engine and CLI 29.10.2, buildx 0.39.1. Standalone buildkitd and buildctl 0.35.2.
+- Chainguard Kaniko `3673df7a4880953bf5274f588b7f09da3f2f00af`. Anonymous image access returned HTTP 403, so we built the unmodified executor from source with Go 1.26.8. The daemon image tags were checked separately after the series.
+
+We fetched every output’s config and layers and checked their sizes, digests and uncompressed layer IDs. We compared selected application paths by content, type, link target, mode and numeric ownership. The link variant changes the copied Dockerfile. Ignoring just its contents produced matching application hashes. Debian had empty versus absent entrypoints, and the static site had root versus unset working directories. This checks selected paths and config fields, not complete filesystem or runtime equivalence.
+
+### Why builds ran one at a time
+
+One calibration per row paired a separate cold Docker build on a second PVC with a measured build. Every slowdown exceeded the 5% threshold. These runs are excluded from the reference.
+
+| Prebuilt Node.js | Solo median (s) | Paired (s) | Change |
+|---|---:|---:|---:|
+| Docker cold | 62.30 | 69.49 | +11.5% |
+| BuildKit source edit | 53.67 | 70.60 | +31.5% |
+| Flashbake source edit | 9.35 | 13.24 | +41.6% |
+| Flashbake cached repeat | 3.94 | 5.72 | +45.2% |
+
+## Secondary comparison · 4-CPU job limit
+
+Packaging a prebuilt Node.js app (COPY only). Separate earlier series, without Kaniko or the link variant.
+
+Median seconds per build and push · 5 samples per cell.
+
+| Engine | Cold | Source changed | Unchanged | Dependencies changed |
+|---|---:|---:|---:|---:|
+| Docker-in-Docker | 62.62 | 60.72 | 61.28 | 61.56 |
+| Flashbake | 12.32 | 11.70 | 9.21 | 12.17 |
+| BuildKit + registry cache | 50.42 | 54.49 | 7.39 | 53.28 |
+| Flashbake + registry cache | **12.23** | **8.38** | **5.29** | **9.79** |
+
+## What the numbers miss
+
+- Faster packaging cost space. On the prebuilt Node.js source edit Flashbake produced 445 MB of compressed layers versus Docker’s 310 MB. Both COPY steps included dependencies. Flashbake sent 121 MB versus Docker’s 106 MB and received 204 MB without cache versus 1 MB with cache.
+- A registry cache can cost more than it saves. For a Go source edit, Flashbake took 8.07 s with cache and 7.17 s without. BuildKit’s unchanged Go build took 0.45 s versus 1.55 s for cached Flashbake.
+- Three samples on one shared node cannot predict another cluster. Page-cache eviction was advisory. Disk counters cover writes charged to the job’s Longhorn device at command exit. They omit local root writes, registry writes and delayed writeback. Network counters include all pod traffic.
+- [Raw records](kubernetes/raw/) and [summary statistics](kubernetes/results.json) include min/max, startup, CPU time, memory, traffic and image size where recorded. The earlier 4-CPU series lacks separate CPU and daemon timings. [Reproduction and comparison guide](kubernetes/README.md).

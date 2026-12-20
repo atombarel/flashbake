@@ -1,0 +1,6 @@
+{"image": "jobs/a-fb-0:cold", "digest": "sha256:b308e889341fcb21fe1e4272ab527dd86e3d2df8b31f8d4578bafae928c868a5", "without_dockerfile_content": "sha256:72d904dc41a9847a03a1c64d4318820266d5b8a6c90c29c4fd727eb5741e3afb"}
+{"image": "jobs/a-fb-0:app", "digest": "sha256:71aa5b1afb3bdf7087be854efbb01ced3631979eaee06aee03bcf53decf0255b", "without_dockerfile_content": "sha256:55b61a1839aa57535e9c9b348cc5702bf55e45e8325d243a02acdb23c05f45c7"}
+{"image": "jobs/a-fb-0:deps", "digest": "sha256:d9c5f45487b714a63ad6605dd49d53b22d15f9dea92759ac008d9c71238b0482", "without_dockerfile_content": "sha256:3603cf917755f1a0cabb3a6c9f27ed95532f9cae8bb0d80b06a6f4f38a90fd98"}
+{"image": "jobs/a-link-0-scoped:cold", "digest": "sha256:af81fe73522c49cdaaa064ae4e266cfca01bdff16340a565eec7536b5d6e232b", "without_dockerfile_content": "sha256:72d904dc41a9847a03a1c64d4318820266d5b8a6c90c29c4fd727eb5741e3afb"}
+{"image": "jobs/a-link-0-scoped:app", "digest": "sha256:a5d6e252d9790f0cc10cc4760ce857141754bea6e6098eee5bdea3150426b0f0", "without_dockerfile_content": "sha256:55b61a1839aa57535e9c9b348cc5702bf55e45e8325d243a02acdb23c05f45c7"}
+{"image": "jobs/a-link-0-scoped:deps", "digest": "sha256:f404abd084d7f8e049e6d6fa603146b9d1cfa0a1c756dbb8c284f8f9d6d64ff2", "without_dockerfile_content": "sha256:3603cf917755f1a0cabb3a6c9f27ed95532f9cae8bb0d80b06a6f4f38a90fd98"}

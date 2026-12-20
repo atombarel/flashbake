@@ -1,0 +1,13 @@
+/flashbake
+/executor
+/measure
+/scope
+/verify
+/*.jsonl
+/*.log
+/ip
+/device*
+/pv*
+/owner
+/STOP
+/done

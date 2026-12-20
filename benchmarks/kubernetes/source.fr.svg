@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="840" viewBox="0 0 1040 840" font-family="system-ui,sans-serif" fill="#192d42">
+<rect width="100%" height="100%" fill="#f7fafc" rx="14"/>
+<text x="24" y="36" font-size="23" font-weight="700">Code modifié · médiane en secondes</text>
+<text x="24" y="62" font-size="16" font-weight="400">Une échelle par graphique, à partir de zéro. Trois mesures par barre.</text>
+<text x="24" y="100" font-size="19" font-weight="700">Node.js · COPY</text>
+<text x="24" y="127" font-size="15" font-weight="400">DinD</text>
+<rect x="212" y="114" width="219.85" height="14" rx="2" fill="#42658a"/>
+<text x="451" y="127" font-size="15" font-weight="600">60,76</text>
+<text x="24" y="155" font-size="15" font-weight="400">Kaniko</text>
+<rect x="212" y="142" width="202.43" height="14" rx="2" fill="#42658a"/>
+<text x="451" y="155" font-size="15" font-weight="600">55,94</text>
+<text x="24" y="183" font-size="15" font-weight="400">Flashbake</text>
+<rect x="212" y="170" width="33.84" height="14" rx="2" fill="#42658a"/>
+<text x="451" y="183" font-size="15" font-weight="600">9,35</text>
+<text x="24" y="211" font-size="15" font-weight="400">BuildKit + cache</text>
+<rect x="212" y="198" width="194.21" height="14" rx="2" fill="#087962"/>
+<text x="451" y="211" font-size="15" font-weight="600">53,67</text>
+<text x="24" y="239" font-size="15" font-weight="400">BuildKit + cache + link</text>
+<rect x="212" y="226" width="90.33" height="14" rx="2" fill="#087962"/>
+<text x="451" y="239" font-size="15" font-weight="600">24,96</text>
+<text x="24" y="267" font-size="15" font-weight="400">Kaniko + cache</text>
+<rect x="212" y="254" width="230.00" height="14" rx="2" fill="#087962"/>
+<text x="451" y="267" font-size="15" font-weight="600">63,56</text>
+<text x="24" y="295" font-size="15" font-weight="400">Flashbake + cache</text>
+<rect x="212" y="282" width="25.32" height="14" rx="2" fill="#087962"/>
+<text x="451" y="295" font-size="15" font-weight="600">7,00</text>
+<text x="534" y="100" font-size="19" font-weight="700">Node.js · npm ci</text>
+<text x="534" y="127" font-size="15" font-weight="400">DinD</text>
+<rect x="722" y="114" width="230.00" height="14" rx="2" fill="#42658a"/>
+<text x="961" y="127" font-size="15" font-weight="600">7,18</text>
+<text x="534" y="155" font-size="15" font-weight="400">Kaniko</text>
+<rect x="722" y="142" width="229.60" height="14" rx="2" fill="#42658a"/>
+<text x="961" y="155" font-size="15" font-weight="600">7,16</text>
+<text x="534" y="183" font-size="15" font-weight="400">Flashbake</text>
+<rect x="722" y="170" width="73.75" height="14" rx="2" fill="#42658a"/>
+<text x="961" y="183" font-size="15" font-weight="600">2,30</text>
+<text x="534" y="211" font-size="15" font-weight="400">BuildKit + cache</text>
+<rect x="722" y="198" width="158.07" height="14" rx="2" fill="#087962"/>
+<text x="961" y="211" font-size="15" font-weight="600">4,93</text>
+<text x="534" y="239" font-size="15" font-weight="400">Kaniko + cache</text>
+<rect x="722" y="226" width="132.55" height="14" rx="2" fill="#087962"/>
+<text x="961" y="239" font-size="15" font-weight="600">4,14</text>
+<text x="534" y="267" font-size="15" font-weight="400">Flashbake + cache</text>
+<rect x="722" y="254" width="24.17" height="14" rx="2" fill="#087962"/>
+<text x="961" y="267" font-size="15" font-weight="600">0,75</text>
+<text x="24" y="351" font-size="19" font-weight="700">Go · distroless</text>
+<text x="24" y="378" font-size="15" font-weight="400">DinD</text>
+<rect x="212" y="365" width="175.69" height="14" rx="2" fill="#42658a"/>
+<text x="451" y="378" font-size="15" font-weight="600">19,83</text>
+<text x="24" y="406" font-size="15" font-weight="400">Kaniko</text>
+<rect x="212" y="393" width="230.00" height="14" rx="2" fill="#42658a"/>
+<text x="451" y="406" font-size="15" font-weight="600">25,96</text>
+<text x="24" y="434" font-size="15" font-weight="400">Flashbake</text>
+<rect x="212" y="421" width="63.54" height="14" rx="2" fill="#42658a"/>
+<text x="451" y="434" font-size="15" font-weight="600">7,17</text>
+<text x="24" y="462" font-size="15" font-weight="400">BuildKit + cache</text>
+<rect x="212" y="449" width="187.68" height="14" rx="2" fill="#087962"/>
+<text x="451" y="462" font-size="15" font-weight="600">21,18</text>
+<text x="24" y="490" font-size="15" font-weight="400">Kaniko + cache</text>
+<rect x="212" y="477" width="227.39" height="14" rx="2" fill="#087962"/>
+<text x="451" y="490" font-size="15" font-weight="600">25,66</text>
+<text x="24" y="518" font-size="15" font-weight="400">Flashbake + cache</text>
+<rect x="212" y="505" width="71.48" height="14" rx="2" fill="#087962"/>
+<text x="451" y="518" font-size="15" font-weight="600">8,07</text>
+<text x="534" y="351" font-size="19" font-weight="700">Python · pip</text>
+<text x="534" y="378" font-size="15" font-weight="400">DinD</text>
+<rect x="722" y="365" width="230.00" height="14" rx="2" fill="#42658a"/>
+<text x="961" y="378" font-size="15" font-weight="600">6,34</text>
+<text x="534" y="406" font-size="15" font-weight="400">Kaniko</text>
+<rect x="722" y="393" width="205.82" height="14" rx="2" fill="#42658a"/>
+<text x="961" y="406" font-size="15" font-weight="600">5,67</text>
+<text x="534" y="434" font-size="15" font-weight="400">Flashbake</text>
+<rect x="722" y="421" width="96.27" height="14" rx="2" fill="#42658a"/>
+<text x="961" y="434" font-size="15" font-weight="600">2,65</text>
+<text x="534" y="462" font-size="15" font-weight="400">BuildKit + cache</text>
+<rect x="722" y="449" width="114.61" height="14" rx="2" fill="#087962"/>
+<text x="961" y="462" font-size="15" font-weight="600">3,16</text>
+<text x="534" y="490" font-size="15" font-weight="400">Kaniko + cache</text>
+<rect x="722" y="477" width="99.77" height="14" rx="2" fill="#087962"/>
+<text x="961" y="490" font-size="15" font-weight="600">2,75</text>
+<text x="534" y="518" font-size="15" font-weight="400">Flashbake + cache</text>
+<rect x="722" y="505" width="20.02" height="14" rx="2" fill="#087962"/>
+<text x="961" y="518" font-size="15" font-weight="600">0,55</text>
+<text x="24" y="602" font-size="19" font-weight="700">Debian · apt-get</text>
+<text x="24" y="629" font-size="15" font-weight="400">DinD</text>
+<rect x="212" y="616" width="230.00" height="14" rx="2" fill="#42658a"/>
+<text x="451" y="629" font-size="15" font-weight="600">20,11</text>
+<text x="24" y="657" font-size="15" font-weight="400">Kaniko</text>
+<rect x="212" y="644" width="214.26" height="14" rx="2" fill="#42658a"/>
+<text x="451" y="657" font-size="15" font-weight="600">18,73</text>
+<text x="24" y="685" font-size="15" font-weight="400">Flashbake</text>
+<rect x="212" y="672" width="169.16" height="14" rx="2" fill="#42658a"/>
+<text x="451" y="685" font-size="15" font-weight="600">14,79</text>
+<text x="24" y="713" font-size="15" font-weight="400">BuildKit + cache</text>
+<rect x="212" y="700" width="46.66" height="14" rx="2" fill="#087962"/>
+<text x="451" y="713" font-size="15" font-weight="600">4,08</text>
+<text x="24" y="741" font-size="15" font-weight="400">Kaniko + cache</text>
+<rect x="212" y="728" width="77.30" height="14" rx="2" fill="#087962"/>
+<text x="451" y="741" font-size="15" font-weight="600">6,76</text>
+<text x="24" y="769" font-size="15" font-weight="400">Flashbake + cache</text>
+<rect x="212" y="756" width="14.84" height="14" rx="2" fill="#087962"/>
+<text x="451" y="769" font-size="15" font-weight="600">1,30</text>
+<text x="534" y="602" font-size="19" font-weight="700">Site statique</text>
+<text x="534" y="629" font-size="15" font-weight="400">DinD</text>
+<rect x="722" y="616" width="230.00" height="14" rx="2" fill="#42658a"/>
+<text x="961" y="629" font-size="15" font-weight="600">0,91</text>
+<text x="534" y="657" font-size="15" font-weight="400">Kaniko</text>
+<rect x="722" y="644" width="175.62" height="14" rx="2" fill="#42658a"/>
+<text x="961" y="657" font-size="15" font-weight="600">0,70</text>
+<text x="534" y="685" font-size="15" font-weight="400">Flashbake</text>
+<rect x="722" y="672" width="49.24" height="14" rx="2" fill="#42658a"/>
+<text x="961" y="685" font-size="15" font-weight="600">0,20</text>
+<text x="534" y="713" font-size="15" font-weight="400">BuildKit + cache</text>
+<rect x="722" y="700" width="170.60" height="14" rx="2" fill="#087962"/>
+<text x="961" y="713" font-size="15" font-weight="600">0,68</text>
+<text x="534" y="741" font-size="15" font-weight="400">Kaniko + cache</text>
+<rect x="722" y="728" width="172.80" height="14" rx="2" fill="#087962"/>
+<text x="961" y="741" font-size="15" font-weight="600">0,69</text>
+<text x="534" y="769" font-size="15" font-weight="400">Flashbake + cache</text>
+<rect x="722" y="756" width="59.54" height="14" rx="2" fill="#087962"/>
+<text x="961" y="769" font-size="15" font-weight="600">0,24</text>
+</svg>

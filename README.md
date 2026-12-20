@@ -7,7 +7,7 @@
 Flashbake is one binary. It reads a Dockerfile, executes it and pushes a standard OCI image to any registry. It runs inside an ordinary Kubernetes pod, where Docker-in-Docker needs `privileged: true` and rootless BuildKit cannot start.
 
 - **It runs where Docker cannot.** `RUN` instructions work in a default, unprivileged CI container: no daemon, no Docker socket, no user namespaces required.
-- **It is fast.** In the measurements below, a first build or a rebuild after a change in a fresh CI job is 4 to 6 times faster than with Kaniko or Docker-in-Docker.
+- **It is fast.** Across six workloads on Kubernetes, a first build is about 3 times faster than with BuildKit, Kaniko or Docker-in-Docker, and a rebuild after a source change 2.5 to 5.5 times faster than the best of them.
 - **Your Dockerfile stays as it is.** Multi-stage builds, `RUN --mount`, `COPY --link`, heredocs and build arguments are supported, with the flags of `docker build`.
 - **The result is standard.** OCI images, registry push, OCI and Docker archives, multi-platform indexes, SBOM and provenance attestations.
 
@@ -15,38 +15,52 @@ Flashbake is one binary. It reads a Dockerfile, executes it and pushes a standar
 
 ## How fast is it?
 
-### Dockerfiles with `RUN`, in a throwaway CI container
+Six workloads, built and pushed on a Kubernetes cluster. Every build runs alone in a new pod, as on an ephemeral CI runner. The times are the median of three builds, in seconds. Flashbake and Kaniko ran in default unprivileged pods. BuildKit and Docker-in-Docker needed privileged pods on this cluster.
 
-Eight example projects from this repository: Node.js, npm, Go, Python, Redis, nginx, PostgreSQL and a multi-stage build. Every build starts in a new container. Only a registry carries the cache from one build to the next, as on an ephemeral CI runner.
+### First build, nothing cached
 
-| Builder | First build | Nothing changed | Source file edited |
-|---|---:|---:|---:|
-| **Flashbake**, unprivileged container | **1.2 s** | **0.4 s** | **1.1 s** |
-| Kaniko, unprivileged container | 5.4 s | 0.4 s | 4.5 s |
-| Docker-in-Docker, privileged container | 7.1 s | 2.1 s | 6.8 s |
-
-Geometric mean of the eight projects, build and export. Linux amd64, 4 vCPU, 8 GB, base images served by a local registry.
-
-### Packaging an application that is already built
-
-A Dockerfile with `COPY`, `ENV`, `LABEL` and `USER` but no `RUN`: a 690 MB Ubuntu and Node.js base image, plus 425 MB of dependencies in 32,000 files. Every build runs in a new pod and pushes the image.
-
-| Builder | First build | Code changed | Nothing changed | Dependencies changed |
+| Workload | Flashbake | BuildKit | Kaniko | Docker-in-Docker |
 |---|---:|---:|---:|---:|
-| **Flashbake** | **9.8 s** | 9.4 s | 7.5 s | 9.8 s |
-| **Flashbake**, registry cache | 10.0 s | **7.0 s** | **3.9 s** | **8.3 s** |
-| BuildKit, registry cache, `COPY --link` | 28.6 s | 25.0 s | 7.3 s | 29.0 s |
-| BuildKit, registry cache | 49.9 s | 53.7 s | 7.2 s | 52.8 s |
-| Docker-in-Docker | 62.3 s | 60.8 s | 61.2 s | 60.7 s |
+| Node.js with `npm ci` | **2.3** | 7.0 | 7.0 | 7.4 |
+| Go, multi-stage to distroless | **7.4** | 22.4 | 25.7 | 19.5 |
+| Python with `pip` | **2.7** | 5.7 | 5.7 | 6.3 |
+| Debian with `apt-get` | **14.8** | 16.8 | 19.0 | 19.9 |
+| Prebuilt Node.js app, `COPY` only | **9.8** | 49.8 | 56.1 | 62.3 |
+| Static site, multi-stage | **0.21** | 0.70 | 0.70 | 0.91 |
 
-Median of three runs, build and push. Kubernetes (RKE2, containerd), 12 cores, network volume on SSD, no CPU limit. Flashbake ran in a default unprivileged pod. BuildKit and Docker-in-Docker needed a privileged pod on this cluster. Flashbake also wrote 75 MB to disk where Docker-in-Docker wrote 2.5 GB, and used 1.2 GB of memory at its peak instead of 4.0 GB.
+### After a source change, with the cache in the registry
+
+| Workload | Flashbake | BuildKit | Kaniko | Docker-in-Docker |
+|---|---:|---:|---:|---:|
+| Node.js with `npm ci` | **0.75** | 4.9 | 4.1 | 7.2 |
+| Go, multi-stage to distroless | **8.1** | 21.2 | 25.7 | 19.8 |
+| Python with `pip` | **0.55** | 3.2 | 2.7 | 6.3 |
+| Debian with `apt-get` | **1.30** | 4.1 | 6.8 | 20.1 |
+| Prebuilt Node.js app, `COPY` only | **7.0** | 53.7 | 63.6 | 60.8 |
+| Static site, multi-stage | **0.24** | 0.68 | 0.69 | 0.91 |
+
+### Nothing changed, with the cache in the registry
+
+| Workload | Flashbake | BuildKit | Kaniko | Docker-in-Docker |
+|---|---:|---:|---:|---:|
+| Node.js with `npm ci` | 0.72 | **0.33** | 4.0 | 7.1 |
+| Go, multi-stage to distroless | 1.55 | **0.45** | 14.9 | 19.5 |
+| Python with `pip` | 0.52 | **0.29** | 2.9 | 5.9 |
+| Debian with `apt-get` | 1.27 | **0.21** | 6.8 | 20.2 |
+| Prebuilt Node.js app, `COPY` only | **3.9** | 7.2 | 63.6 | 61.2 |
+| Static site, multi-stage | **0.11** | 0.20 | 0.36 | 0.89 |
+
+Docker-in-Docker has no cache between pods, so its column is the same build in the three tables. In the first table BuildKit also exports its cache. With `COPY --link` on both instructions, BuildKit builds the prebuilt Node.js app in 28.6 s the first time and 25.0 s after a source change.
+
+Measured on 20 December 2026 at commit `d73cc73`: one Kubernetes node (RKE2, containerd), 12 cores, 32 GB, network volume on SSD, no CPU limit. [All 444 builds, methods and how to reproduce](benchmarks/README.md).
 
 ### Where Flashbake does not win
 
-- **A warm, long-lived Docker daemon.** On a workstation that keeps its daemon and local cache, Docker rebuilds some projects faster. After a source edit, the Go example takes 0.9 s with Docker and 1.6 s with Flashbake.
-- **Builds with nothing to do.** When nothing changed and BuildKit imports a registry cache, both finish in about 7 s on the packaging example. Flashbake is ahead only with its own registry cache.
-
-The first table has one run per project and phase, on a shared test host. Treat small differences there as noise. [Methods, raw data and other workloads](benchmarks/README.md).
+- **Rebuilds with nothing to do.** When the Dockerfile has a `RUN` and nothing changed, BuildKit with its registry cache finishes in 0.2 to 0.5 s. Flashbake takes 0.5 to 1.6 s.
+- **Debian with `apt-get`, first build.** Flashbake is only 12% ahead of BuildKit: the time is `apt-get` itself.
+- **The registry cache is not free.** On the Go example it costs more than it saves after a source change: 8.1 s with the cache, 7.2 s without.
+- **Image size of the prebuilt app.** Flashbake pushes 445 MB of layers where Docker-in-Docker pushes 310 MB (BuildKit 416 MB, Kaniko 463 MB).
+- **A warm, long-lived Docker daemon.** These numbers are for throwaway CI pods. On a workstation that keeps its daemon and local cache, Docker rebuilds some projects faster.
 
 ## Quick start
 
