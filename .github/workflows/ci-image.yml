@@ -39,7 +39,7 @@ jobs:
       - name: Build static executable
         run: |
           sudo apt-get update
-          sudo apt-get install -y musl-tools cmake crun uidmap
+          sudo apt-get install -y musl-tools cmake
           target="$(uname -m)-unknown-linux-musl"
           rustup target add "$target"
           env "CC_${target//-/_}=musl-gcc" cargo build --locked --release --target "$target"
@@ -51,11 +51,10 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           image="localhost/flashbake:ci-$ARCH"
-          FLASHBAKE_ENGINE=native target/pod-image/flashbake build --provenance=false -f ci/Dockerfile.pod -t "$image" \
-            -o "type=docker,dest=$ARCH.tar" \
+          ci/build-pod.sh "$image" "$ARCH.tar" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.version=$VERSION" target/pod-image
+            --label "org.opencontainers.image.version=$VERSION"
           docker load -i "$ARCH.tar"
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
           ci/smoke-pod.sh "$image" "$VERSION"
@@ -126,7 +125,7 @@ jobs:
           if [[ "$ARCH" == arm64 ]]; then
             ./flashbake-macos-arm64 build -o type=oci,dest=hello.tar examples/hello
           else
-            lipo -verify_arch x86_64 flashbake-macos-amd64
+            lipo flashbake-macos-amd64 -verify_arch x86_64
           fi
       - uses: actions/upload-artifact@v4
         with:

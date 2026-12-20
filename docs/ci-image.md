@@ -21,8 +21,10 @@ which Kaniko options work. Only rely on that link at startup because
 `/kaniko` can disappear during a build.
 
 Each Linux runner uses the freshly compiled Flashbake executable to build
-its own image with the native engine. The builder needs user and mount
-namespaces for crun. Docker loads the archive for smoke tests. Podman
+its own image with the native engine. Docker starts a disposable pod from the
+pinned v0.1.0 image with the new executable mounted read-only as its entrypoint.
+The build has no Docker socket or privileged mode. Docker loads the resulting
+archive for smoke tests. Podman
 assembles the two original Flashbake archives for publication.
 
 ## Verify before release
@@ -32,7 +34,7 @@ run the offline smoke test on each and inspect the combined manifest.
 Manual runs skip registry login and push. The runners need access to the
 Ubuntu arm64 and amd64 hosted runner pools.
 
-For a local check on native Linux with Docker, Rust, musl-tools, CMake, crun and uidmap,
+For a local check on native Linux with Docker, Rust, musl-tools and CMake,
 run from the repository root in Bash or Zsh.
 
 ```sh
@@ -41,8 +43,7 @@ rustup target add "$target"
 env "CC_${target//-/_}=musl-gcc" cargo build --release --locked --target "$target"
 mkdir -p target/pod-image
 cp "target/$target/release/flashbake" target/pod-image/
-FLASHBAKE_ENGINE=native target/pod-image/flashbake build -f ci/Dockerfile.pod \
-  -t flashbake:ci-local -o type=docker,dest=target/ci.tar target/pod-image
+ci/build-pod.sh flashbake:ci-local target/ci.tar
 docker load -i target/ci.tar
 version=$(cargo pkgid | sed 's/.*[@#]//')
 ci/smoke-pod.sh flashbake:ci-local "$version"
