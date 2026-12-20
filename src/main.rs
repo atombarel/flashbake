@@ -11,6 +11,7 @@ mod docker;
 mod encoding;
 mod frontend;
 mod gc;
+mod kaniko;
 mod metadata;
 mod mounts;
 mod output;
@@ -56,7 +57,16 @@ fn main() -> Result<()> {
 }
 
 fn run() -> Result<()> {
-    let mut args: Vec<_> = env::args().collect();
+    let args: Vec<_> = env::args().collect();
+    match Path::new(&args[0]).file_name().and_then(|s| s.to_str()) {
+        Some("executor") => kaniko::run(&args[1..]),
+        Some("docker") => dispatch(args),
+        _ if args.get(1).is_some_and(|s| s == "kaniko") => kaniko::run(&args[2..]),
+        _ => dispatch(args),
+    }
+}
+
+fn dispatch(mut args: Vec<String>) -> Result<()> {
     #[cfg(all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
