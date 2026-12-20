@@ -1,7 +1,7 @@
 {
   "official-grafana": {
     "label": "Grafana",
-    "stack": "11.5.2 · Release archive + Ubuntu",
+    "stack": "11.5.2 · Release archive + Alpine",
     "repo": "grafana/grafana",
     "ref": "v11.5.2",
     "context": "",
@@ -19,7 +19,6 @@
     "port": 3000,
     "endpoint": "/api/health",
     "build_args": [
-      "BASE_IMAGE=ubuntu:24.04",
       "GO_SRC=tgz-builder",
       "JS_SRC=tgz-builder",
       "GRAFANA_TGZ=release.tar.gz",
@@ -30,7 +29,7 @@
       "GF_ANALYTICS_CHECK_FOR_UPDATES=false"
     ],
     "release": {
-      "url": "https://dl.grafana.com/oss/release/grafana-11.5.2.linux-{arch}.tar.gz",
+      "url": "https://dl.grafana.com/oss/release/grafana-11.5.2.linux-{arch}-musl.tar.gz",
       "amd64": "205b16da72842143a6fa1849126b7bd74b5d12a609387d3d037fb104440ea349",
       "arm64": "f87b23b02b89feba93e2d020ad5e1b420c8ac0d3ff6ff57b6818fcf3781da50a"
     }

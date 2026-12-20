@@ -43,7 +43,7 @@ comparison failed. A BuildKit failure leaves the native result unknown.
 | copy (opt-in) | 500 | 5 source forms × 5 destinations × 5 modes × 4 ownership options |
 
 The official suite rebuilds the maintainers’ Dockerfiles unchanged. Grafana uses
-its tgz-builder stages on Ubuntu. Prometheus receives prometheus and promtool
+its tgz-builder stages on Alpine. Prometheus receives prometheus and promtool
 in its release layout. Both use platform-specific release archives verified by
 SHA-256. The other six contexts come from Docker Official Images recipes pinned
 by repository commit. See [services.json](services.json) for versions, inputs,
