@@ -202,7 +202,7 @@ def evaluate(engine, case, context, tmp, log, binary, target):
                 check=False,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                timeout=45,
+                timeout=90,
                 text=True,
             )
             log.write(result.stdout)

@@ -44,6 +44,9 @@ class CompatibilityTests(unittest.TestCase):
         opts = Namespace(suite="official", quick=False, case=None, shard=0, shards=1)
         images = select(opts)
         self.assertCountEqual([c.name for c in images], OFFICIAL)
+        self.assertGreaterEqual(len({entry["repo"] for entry in OFFICIAL.values()}), 40)
+        self.assertEqual(len({entry["label"] for entry in OFFICIAL.values()}), len(images))
+        self.assertLessEqual(2 * (len(images) + 8 + 6), 256)
         for case in images:
             source = OFFICIAL[case.name]
             self.assertTrue(source["original"] and case.paths and case.expected)

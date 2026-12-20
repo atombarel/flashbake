@@ -32,7 +32,7 @@ comparison failed. A BuildKit failure leaves the native result unknown.
 
 | Group | Cases | Focus |
 | --- | ---: | --- |
-| official | 8 | Grafana, Prometheus, Traefik, NGINX, Caddy, PostgreSQL, WordPress and Node.js |
+| official | 50 | Server images, databases, brokers, CMSs, analytics, toolchains and runtimes |
 | projects | 15 | Pinned upstream applications, libraries and tools |
 | core | 13 | scratch, stages, .dockerignore, archive extraction, heredoc, symlinks, image configuration, mounts |
 | web | 5 | Go to scratch, npm offline, Node and Python |
@@ -45,11 +45,25 @@ comparison failed. A BuildKit failure leaves the native result unknown.
 The official suite rebuilds the maintainers’ Dockerfiles unchanged. Grafana uses
 its tgz-builder stages on Alpine. Prometheus receives prometheus and promtool
 in its release layout. Both use platform-specific release archives verified by
-SHA-256. The other six contexts come from Docker Official Images recipes pinned
+SHA-256. The other 48 contexts come from Docker Official Images recipes pinned
 by repository commit. See [services.json](services.json) for versions, inputs,
 file selections and probes. The comparison uses the same prepared context for
 both engines. It does not compare the image digest with a registry publication.
 Downloads inside RUN still depend on upstream package mirrors.
+
+The report links to each upstream Dockerfile. Search by product name or stack.
+Use `python3 compat/run.py --suite official --list` for the full selection.
+For a focused run, for example, use the following command.
+
+```sh
+python3 compat/run.py --case official-redis --case official-mongo --case official-nats
+```
+
+Runtime checks vary by application. Redis, Memcached, MongoDB, MariaDB and
+Mosquitto exercise local reads and writes. HTTP probes check running services.
+Language and build images run small programs or offline builds. CMS checks
+can cover just the PHP bootstrap or required extensions. They do not model a
+production deployment with an external database.
 
 The headline counts unique projects. Each must pass on both platforms. Local
 examples and conformance fixtures have their own score. The 500 generated COPY
@@ -122,7 +136,7 @@ docker buildx rm fb-reference
 
 The workflow builds Flashbake once per architecture. Pull requests run Prometheus,
 Traefik, four projects and 29 fixtures per architecture. Pushes to main run all
-eight official recipes, 15 projects and 29 fixtures per architecture. Each
+50 official recipes, 15 projects and 29 fixtures per architecture. Each
 official recipe runs in a separate job. Manual runs offer both profiles.
 
 Open the workflow summary or download **compatibility-report** for index.html
