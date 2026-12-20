@@ -146,6 +146,11 @@ impl Run {
     }
 
     pub fn cache_key(&self, image: &Image) -> Result<String> {
+        let mounts: Vec<_> = self
+            .mounts
+            .iter()
+            .map(crate::mounts::Mount::cache_key)
+            .collect();
         key((
             if use_pod() { "run-pod-v1" } else { "run-v6" },
             &self.argv,
@@ -155,7 +160,7 @@ impl Run {
             &self.user,
             &self.network,
             self.gzip_level,
-            &self.mounts,
+            mounts,
             &self.resources,
             &image.config["rootfs"],
             crate::platform::Platform::from_config(&image.config, None)?,

@@ -493,18 +493,20 @@ impl Builder<'_> {
                 ssh_index += 1;
             }
             if let Some(from) = &mount.from {
-                let layers = if let Some(i) = stage_id(names, from) {
-                    previous
+                let (layers, diff_ids) = if let Some(i) = stage_id(names, from) {
+                    let img = &previous
                         .get(i)
                         .and_then(OnceLock::get)
                         .context("invalid mount source stage")?
-                        .image
-                        .layers
-                        .clone()
+                        .image;
+                    (img.layers.clone(), image_diff_ids(img)?)
                 } else {
-                    self.base(from, self.platform, true)?.layers
+                    let img = self.base(from, self.platform, true)?;
+                    let ids = image_diff_ids(&img)?;
+                    (img.layers, ids)
                 };
                 mount.seed = Some(layers);
+                mount.seed_diff_ids = Some(diff_ids);
             } else if mount.kind == Kind::Bind || mount.kind == Kind::Cache && mount.source != "/" {
                 let source = if mount.source == "/" {
                     "."
@@ -531,6 +533,7 @@ impl Builder<'_> {
                     None,
                 )?;
                 mount.seed = Some(vec![layer.blob]);
+                mount.seed_diff_ids = Some(vec![layer.diff_id]);
                 mount.source = "/input".into();
             }
             mounts.push(mount);
@@ -832,12 +835,15 @@ impl Builder<'_> {
                         }
                     }
                     let store = self.files.store;
+                    // Key by uncompressed diff_ids so recompressing an
+                    // intermediate stage layer on remote cache export does not
+                    // invalidate COPY --from on cache import.
                     let id = key((
-                        "stage-copy-v6",
+                        "stage-copy-v7",
                         source_image.windows(),
                         stage.image.windows(),
-                        &source_image.layers,
-                        &stage.image.layers,
+                        &source_image.config["rootfs"]["diff_ids"],
+                        &stage.image.config["rootfs"]["diff_ids"],
                         &spec,
                         self.gzip_level,
                     ))?;
@@ -1026,6 +1032,15 @@ fn parse_trigger(raw: &str) -> Result<Dockerfile<'_>> {
         "invalid inherited ONBUILD"
     );
     Ok(file)
+}
+
+fn image_diff_ids(image: &Image) -> Result<Vec<String>> {
+    image.config["rootfs"]["diff_ids"]
+        .as_array()
+        .context("missing rootfs diff_ids")?
+        .iter()
+        .map(|v| Ok(v.as_str().context("invalid diff_id")?.to_owned()))
+        .collect()
 }
 
 pub(crate) fn dependencies<'a>(op: &'a Op<'_>) -> Vec<&'a str> {

@@ -43,6 +43,8 @@ pub struct Mount {
     pub required: bool,
     pub env: Option<String>,
     pub seed: Option<Vec<Descriptor>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed_diff_ids: Option<Vec<String>>,
 }
 
 pub(crate) fn target(raw: &str, cwd: &str) -> Result<String> {
@@ -103,6 +105,7 @@ impl Mount {
             required: false,
             env: None,
             seed: None,
+            seed_diff_ids: None,
         };
         for part in options {
             let (key, v) = part.split_once('=').unwrap_or((&part, "true"));
@@ -182,6 +185,29 @@ impl Mount {
             "mount requires a target"
         );
         Ok(m)
+    }
+
+    /// Cache identity for a mount. Uses uncompressed `diff_ids` when known so
+    /// recompressing an intermediate stage layer on remote cache export does
+    /// not invalidate downstream `RUN --mount=from=...` steps.
+    pub fn cache_key(&self) -> impl Serialize + '_ {
+        (
+            self.kind,
+            &self.id,
+            &self.target,
+            &self.from,
+            &self.source,
+            self.readonly,
+            self.sharing,
+            self.uid,
+            self.gid,
+            self.mode,
+            self.size,
+            self.required,
+            &self.env,
+            &self.seed_diff_ids,
+            self.seed_diff_ids.is_none().then_some(&self.seed),
+        )
     }
 }
 
