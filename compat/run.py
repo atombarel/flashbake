@@ -34,6 +34,9 @@ FIELDS = (
 
 def metadata(image):
     config = image["Config"]
+    # Docker represents an unset entrypoint as either null or an empty list.
+    if config.get("Entrypoint") == []:
+        config = {**config, "Entrypoint": None}
     if image.get("Architecture") == "arm64" and image.get("Variant") == "v8":
         image = dict(image, Variant=None)
     return {

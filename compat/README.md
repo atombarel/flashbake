@@ -82,6 +82,7 @@ forces FLASHBAKE_ENGINE=native. Docker loads both images under unique temporary
 tags. The runner compares selected image configuration, then exports each
 stopped container and reads its tar stream without extracting it. It compares
 paths, entry types, numeric ownership, modes, link targets and SHA-256 contents.
+An empty entrypoint list and a missing entrypoint both mean no executable is set.
 The standard arm64 variant v8 is equivalent to an omitted variant. Timestamps,
 layer boundaries, history, extended attributes and volume contents are outside
 the comparison. Docker export reflects Docker's merged view. Some examples

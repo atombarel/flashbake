@@ -6,7 +6,7 @@ COPY package.json bun.lock ./
 RUN --mount=type=cache,target=/root/.bun/install/cache bun install --frozen-lockfile
 COPY . .
 RUN npm run build && test -s dist/index.html
-FROM alpine:3.22
+FROM busybox:1.37.0-musl
 COPY --from=build /web/dist /site
 USER 1001:1001
 EXPOSE 8080

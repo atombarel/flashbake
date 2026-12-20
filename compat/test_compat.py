@@ -83,6 +83,13 @@ class CompatibilityTests(unittest.TestCase):
         ):
             unpack({"repo": "test/example", "ref": "v1", "sha256": "0" * 64}, Path(work) / "source")
 
+    def test_empty_entrypoint(self):
+        def config(value):
+            return metadata({"Config": {"Entrypoint": value}})
+
+        self.assertEqual(config(None), config([]))
+        self.assertNotEqual(config([]), config(["/bin/sh"]))
+
     def test_arm_variant(self):
         image = {"Config": {}, "Architecture": "arm64"}
         self.assertEqual(metadata(image), metadata(dict(image, Variant="v8")))
