@@ -1,0 +1,1376 @@
+[
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "node",
+    "phase": "cold",
+    "seconds": 6.149,
+    "bytes": 62823936
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "node",
+    "phase": "repeat",
+    "seconds": 1.936,
+    "bytes": 62823936
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "node",
+    "phase": "edit",
+    "seconds": 6.464,
+    "bytes": 62823936
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "node",
+    "phase": "cold",
+    "seconds": 6.978,
+    "bytes": 62830080
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "node",
+    "phase": "repeat",
+    "seconds": 1.661,
+    "bytes": 62830080
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "node",
+    "phase": "edit",
+    "seconds": 2.349,
+    "bytes": 62830080
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "multistage",
+    "phase": "cold",
+    "seconds": 2.087,
+    "bytes": 3801088
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "multistage",
+    "phase": "repeat",
+    "seconds": 1.577,
+    "bytes": 3801088
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "multistage",
+    "phase": "edit",
+    "seconds": 1.798,
+    "bytes": 3801088
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "multistage",
+    "phase": "cold",
+    "seconds": 2.49,
+    "bytes": 3806720
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "multistage",
+    "phase": "repeat",
+    "seconds": 0.454,
+    "bytes": 3806720
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "multistage",
+    "phase": "edit",
+    "seconds": 0.913,
+    "bytes": 3806720
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/golang",
+    "phase": "cold",
+    "seconds": 30.833,
+    "bytes": 4932608
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/golang",
+    "phase": "repeat",
+    "seconds": 13.449,
+    "bytes": 4932608
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/golang",
+    "phase": "edit",
+    "seconds": 31.767,
+    "bytes": 4932608
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/golang",
+    "phase": "cold",
+    "seconds": 27.005,
+    "bytes": 4652032
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/golang",
+    "phase": "repeat",
+    "seconds": 0.489,
+    "bytes": 4652032
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/golang",
+    "phase": "edit",
+    "seconds": 1.099,
+    "bytes": 4652032
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "npm",
+    "phase": "cold",
+    "seconds": 13.636,
+    "bytes": 62819840
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "npm",
+    "phase": "repeat",
+    "seconds": 6.991,
+    "bytes": 62821376
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "npm",
+    "phase": "edit",
+    "seconds": 6.594,
+    "bytes": 62821376
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "npm",
+    "phase": "cold",
+    "seconds": 6.843,
+    "bytes": 62827008
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "npm",
+    "phase": "repeat",
+    "seconds": 1.368,
+    "bytes": 62827008
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "npm",
+    "phase": "edit",
+    "seconds": 1.902,
+    "bytes": 62827008
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/redis",
+    "phase": "cold",
+    "seconds": 5.896,
+    "bytes": 58984960
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/redis",
+    "phase": "repeat",
+    "seconds": 2.236,
+    "bytes": 58984960
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/redis",
+    "phase": "edit",
+    "seconds": 6.069,
+    "bytes": 58984960
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/redis",
+    "phase": "cold",
+    "seconds": 5.555,
+    "bytes": 58989568
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/redis",
+    "phase": "repeat",
+    "seconds": 1.362,
+    "bytes": 58989568
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/redis",
+    "phase": "edit",
+    "seconds": 1.713,
+    "bytes": 58989568
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/python",
+    "phase": "cold",
+    "seconds": 5.652,
+    "bytes": 43127296
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/python",
+    "phase": "repeat",
+    "seconds": 1.872,
+    "bytes": 43127296
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/python",
+    "phase": "edit",
+    "seconds": 5.593,
+    "bytes": 43127296
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/python",
+    "phase": "cold",
+    "seconds": 5.297,
+    "bytes": 43131904
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/python",
+    "phase": "repeat",
+    "seconds": 1.111,
+    "bytes": 43131904
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/python",
+    "phase": "edit",
+    "seconds": 1.559,
+    "bytes": 43131904
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "node",
+    "phase": "cold",
+    "seconds": 4.375,
+    "bytes": 62831616,
+    "build_ms": 1914.24,
+    "pod_command_ms": [
+      23.177,
+      25.642
+    ],
+    "scan_RUN_changes_ms": [
+      24.769,
+      23.993
+    ],
+    "commit_RUN_layer_ms": [
+      0.292,
+      0.264
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "node",
+    "phase": "repeat",
+    "seconds": 0.329,
+    "bytes": 62831616,
+    "build_ms": 25.522,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "node",
+    "phase": "edit",
+    "seconds": 2.398,
+    "bytes": 62831616,
+    "build_ms": 503.778,
+    "pod_command_ms": [
+      20.486,
+      25.608
+    ],
+    "scan_RUN_changes_ms": [
+      24.796,
+      24.212
+    ],
+    "commit_RUN_layer_ms": [
+      0.273,
+      0.231
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "multistage",
+    "phase": "cold",
+    "seconds": 1.544,
+    "bytes": 3805696,
+    "build_ms": 1058.998,
+    "pod_command_ms": [
+      2.002,
+      1.429
+    ],
+    "scan_RUN_changes_ms": [
+      2.935,
+      3.121
+    ],
+    "commit_RUN_layer_ms": [
+      0.125,
+      0.089
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "multistage",
+    "phase": "repeat",
+    "seconds": 0.316,
+    "bytes": 3805696,
+    "build_ms": 4.041,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "multistage",
+    "phase": "edit",
+    "seconds": 0.49,
+    "bytes": 3805696,
+    "build_ms": 44.844,
+    "pod_command_ms": [
+      2.075,
+      1.478
+    ],
+    "scan_RUN_changes_ms": [
+      3.524,
+      3.175
+    ],
+    "commit_RUN_layer_ms": [
+      0.112,
+      0.092
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/golang",
+    "phase": "cold",
+    "seconds": 21.003,
+    "bytes": 4816384,
+    "build_ms": 16243.032,
+    "pod_command_ms": [
+      6744.893
+    ],
+    "scan_RUN_changes_ms": [
+      208.492
+    ],
+    "commit_RUN_layer_ms": [
+      8.93
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/golang",
+    "phase": "repeat",
+    "seconds": 0.509,
+    "bytes": 4816384,
+    "build_ms": 33.608,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/golang",
+    "phase": "edit",
+    "seconds": 12.472,
+    "bytes": 4816384,
+    "build_ms": 3004.203,
+    "pod_command_ms": [
+      210.646
+    ],
+    "scan_RUN_changes_ms": [
+      196.453
+    ],
+    "commit_RUN_layer_ms": [
+      6.986
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "npm",
+    "phase": "cold",
+    "seconds": 5.114,
+    "bytes": 62828544,
+    "build_ms": 2486.377,
+    "pod_command_ms": [
+      349.673,
+      120.68
+    ],
+    "scan_RUN_changes_ms": [
+      27.877,
+      26.436
+    ],
+    "commit_RUN_layer_ms": [
+      14.647,
+      0.222
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "npm",
+    "phase": "repeat",
+    "seconds": 0.331,
+    "bytes": 62828544,
+    "build_ms": 31.589,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "npm",
+    "phase": "edit",
+    "seconds": 2.733,
+    "bytes": 62828544,
+    "build_ms": 610.185,
+    "pod_command_ms": [
+      115.911
+    ],
+    "scan_RUN_changes_ms": [
+      30.173
+    ],
+    "commit_RUN_layer_ms": [
+      0.211
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/redis",
+    "phase": "cold",
+    "seconds": 4.436,
+    "bytes": 58993664,
+    "build_ms": 2127.145,
+    "pod_command_ms": [
+      5.936
+    ],
+    "scan_RUN_changes_ms": [
+      18.688
+    ],
+    "commit_RUN_layer_ms": [
+      0.261
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/redis",
+    "phase": "repeat",
+    "seconds": 0.362,
+    "bytes": 58993664,
+    "build_ms": 24.792,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/redis",
+    "phase": "edit",
+    "seconds": 2.066,
+    "bytes": 58993664,
+    "build_ms": 402.172,
+    "pod_command_ms": [
+      6.155
+    ],
+    "scan_RUN_changes_ms": [
+      19.049
+    ],
+    "commit_RUN_layer_ms": [
+      0.258
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/python",
+    "phase": "cold",
+    "seconds": 4.123,
+    "bytes": 43138560,
+    "build_ms": 2079.843,
+    "pod_command_ms": [
+      187.048
+    ],
+    "scan_RUN_changes_ms": [
+      34.084
+    ],
+    "commit_RUN_layer_ms": [
+      0.638
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/python",
+    "phase": "repeat",
+    "seconds": 0.346,
+    "bytes": 43138560,
+    "build_ms": 28.785,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/python",
+    "phase": "edit",
+    "seconds": 2.192,
+    "bytes": 43138560,
+    "build_ms": 667.322,
+    "pod_command_ms": [
+      202.571
+    ],
+    "scan_RUN_changes_ms": [
+      35.58
+    ],
+    "commit_RUN_layer_ms": [
+      0.698
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/nginx",
+    "phase": "cold",
+    "seconds": 4.693,
+    "bytes": 62968832,
+    "build_ms": 2055.136,
+    "pod_command_ms": [
+      5.297
+    ],
+    "scan_RUN_changes_ms": [
+      28.897
+    ],
+    "commit_RUN_layer_ms": [
+      0.271
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/nginx",
+    "phase": "repeat",
+    "seconds": 0.408,
+    "bytes": 62968832,
+    "build_ms": 26.542,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/nginx",
+    "phase": "edit",
+    "seconds": 2.448,
+    "bytes": 62968832,
+    "build_ms": 500.276,
+    "pod_command_ms": [
+      5.631
+    ],
+    "scan_RUN_changes_ms": [
+      30.507
+    ],
+    "commit_RUN_layer_ms": [
+      0.25
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/nginx",
+    "phase": "cold",
+    "seconds": 6.828,
+    "bytes": 62965248
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/nginx",
+    "phase": "repeat",
+    "seconds": 2.369,
+    "bytes": 62965248
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/nginx",
+    "phase": "edit",
+    "seconds": 6.547,
+    "bytes": 62965248
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/nginx",
+    "phase": "cold",
+    "seconds": 5.995,
+    "bytes": 62970368
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/nginx",
+    "phase": "repeat",
+    "seconds": 1.46,
+    "bytes": 62970368
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/nginx",
+    "phase": "edit",
+    "seconds": 1.967,
+    "bytes": 62970368
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/postgres",
+    "phase": "cold",
+    "seconds": 11.579,
+    "bytes": 168363520,
+    "build_ms": 5027.625,
+    "pod_command_ms": [
+      823.606
+    ],
+    "scan_RUN_changes_ms": [
+      59.927
+    ],
+    "commit_RUN_layer_ms": [
+      7.718
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/postgres",
+    "phase": "repeat",
+    "seconds": 0.37,
+    "bytes": 168363520,
+    "build_ms": 67.564,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "amd64",
+    "engine": "flashbake",
+    "case": "public/postgres",
+    "phase": "edit",
+    "seconds": 6.219,
+    "bytes": 168363520,
+    "build_ms": 2112.336,
+    "pod_command_ms": [
+      868.107
+    ],
+    "scan_RUN_changes_ms": [
+      61.684
+    ],
+    "commit_RUN_layer_ms": [
+      9.388
+    ]
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/postgres",
+    "phase": "cold",
+    "seconds": 14.892,
+    "bytes": 168393728
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/postgres",
+    "phase": "repeat",
+    "seconds": 3.511,
+    "bytes": 168393728
+  },
+  {
+    "arch": "amd64",
+    "engine": "kaniko",
+    "case": "public/postgres",
+    "phase": "edit",
+    "seconds": 15.967,
+    "bytes": 168393728
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/postgres",
+    "phase": "cold",
+    "seconds": 13.315,
+    "bytes": 168328192
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/postgres",
+    "phase": "repeat",
+    "seconds": 3.283,
+    "bytes": 168328192
+  },
+  {
+    "arch": "amd64",
+    "engine": "dind",
+    "case": "public/postgres",
+    "phase": "edit",
+    "seconds": 4.063,
+    "bytes": 168328192
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "node",
+    "phase": "cold",
+    "seconds": 4.492,
+    "bytes": 62455296,
+    "build_ms": 4036.969,
+    "pod_command_ms": [
+      29.415,
+      21.291
+    ],
+    "scan_RUN_changes_ms": [
+      9.984,
+      9.2
+    ],
+    "commit_RUN_layer_ms": [
+      0.241,
+      0.243
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "node",
+    "phase": "repeat",
+    "seconds": 0.568,
+    "bytes": 62455296,
+    "build_ms": 51.743,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "node",
+    "phase": "edit",
+    "seconds": 0.908,
+    "bytes": 62455296,
+    "build_ms": 550.214,
+    "pod_command_ms": [
+      27.689,
+      22.624
+    ],
+    "scan_RUN_changes_ms": [
+      9.066,
+      8.244
+    ],
+    "commit_RUN_layer_ms": [
+      0.196,
+      0.247
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "node",
+    "phase": "cold",
+    "seconds": 4.647,
+    "bytes": 62448640
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "node",
+    "phase": "repeat",
+    "seconds": 0.576,
+    "bytes": 62448640
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "node",
+    "phase": "edit",
+    "seconds": 1.004,
+    "bytes": 62448640
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "multistage",
+    "phase": "cold",
+    "seconds": 1.63,
+    "bytes": 4139008,
+    "build_ms": 1333.003,
+    "pod_command_ms": [
+      1.664,
+      0.67
+    ],
+    "scan_RUN_changes_ms": [
+      1.1,
+      1.082
+    ],
+    "commit_RUN_layer_ms": [
+      0.1,
+      0.082
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "multistage",
+    "phase": "repeat",
+    "seconds": 0.272,
+    "bytes": 4139008,
+    "build_ms": 5.408,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "multistage",
+    "phase": "edit",
+    "seconds": 0.327,
+    "bytes": 4139008,
+    "build_ms": 40.159,
+    "pod_command_ms": [
+      1.528,
+      0.651
+    ],
+    "scan_RUN_changes_ms": [
+      1.116,
+      1.066
+    ],
+    "commit_RUN_layer_ms": [
+      0.122,
+      0.075
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "multistage",
+    "phase": "cold",
+    "seconds": 2.613,
+    "bytes": 4140032
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "multistage",
+    "phase": "repeat",
+    "seconds": 0.439,
+    "bytes": 4140032
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "multistage",
+    "phase": "edit",
+    "seconds": 0.627,
+    "bytes": 4140032
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/golang",
+    "phase": "cold",
+    "seconds": 20.018,
+    "bytes": 4411904,
+    "build_ms": 18603.808,
+    "pod_command_ms": [
+      6661.058
+    ],
+    "scan_RUN_changes_ms": [
+      117.527
+    ],
+    "commit_RUN_layer_ms": [
+      7.467
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/golang",
+    "phase": "repeat",
+    "seconds": 0.957,
+    "bytes": 4411904,
+    "build_ms": 33.675,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/golang",
+    "phase": "edit",
+    "seconds": 5.527,
+    "bytes": 4411904,
+    "build_ms": 4539.828,
+    "pod_command_ms": [
+      310.901
+    ],
+    "scan_RUN_changes_ms": [
+      80.686
+    ],
+    "commit_RUN_layer_ms": [
+      6.185
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/golang",
+    "phase": "cold",
+    "seconds": 19.769,
+    "bytes": 4274688
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/golang",
+    "phase": "repeat",
+    "seconds": 0.466,
+    "bytes": 4274688
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/golang",
+    "phase": "edit",
+    "seconds": 1.436,
+    "bytes": 4274688
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "npm",
+    "phase": "cold",
+    "seconds": 4.037,
+    "bytes": 62452224,
+    "build_ms": 3661.967,
+    "pod_command_ms": [
+      236.892,
+      77.994
+    ],
+    "scan_RUN_changes_ms": [
+      9.966,
+      10.439
+    ],
+    "commit_RUN_layer_ms": [
+      4.644,
+      0.181
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "npm",
+    "phase": "repeat",
+    "seconds": 0.387,
+    "bytes": 62452224,
+    "build_ms": 59.097,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "npm",
+    "phase": "edit",
+    "seconds": 0.966,
+    "bytes": 62452224,
+    "build_ms": 543.494,
+    "pod_command_ms": [
+      99.236
+    ],
+    "scan_RUN_changes_ms": [
+      9.297
+    ],
+    "commit_RUN_layer_ms": [
+      0.162
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "npm",
+    "phase": "cold",
+    "seconds": 5.112,
+    "bytes": 62445568
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "npm",
+    "phase": "repeat",
+    "seconds": 0.637,
+    "bytes": 62445568
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "npm",
+    "phase": "edit",
+    "seconds": 0.897,
+    "bytes": 62445568
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/redis",
+    "phase": "cold",
+    "seconds": 3.877,
+    "bytes": 58548224,
+    "build_ms": 3509.399,
+    "pod_command_ms": [
+      5.793
+    ],
+    "scan_RUN_changes_ms": [
+      6.161
+    ],
+    "commit_RUN_layer_ms": [
+      0.185
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/redis",
+    "phase": "repeat",
+    "seconds": 0.379,
+    "bytes": 58548224,
+    "build_ms": 49.086,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/redis",
+    "phase": "edit",
+    "seconds": 0.819,
+    "bytes": 58548224,
+    "build_ms": 441.34,
+    "pod_command_ms": [
+      5.951
+    ],
+    "scan_RUN_changes_ms": [
+      7.321
+    ],
+    "commit_RUN_layer_ms": [
+      0.157
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/redis",
+    "phase": "cold",
+    "seconds": 5.743,
+    "bytes": 58546688
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/redis",
+    "phase": "repeat",
+    "seconds": 0.878,
+    "bytes": 58546688
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/redis",
+    "phase": "edit",
+    "seconds": 1.476,
+    "bytes": 58546688
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/python",
+    "phase": "cold",
+    "seconds": 4.225,
+    "bytes": 43406848,
+    "build_ms": 3608.143,
+    "pod_command_ms": [
+      155.253
+    ],
+    "scan_RUN_changes_ms": [
+      16.658
+    ],
+    "commit_RUN_layer_ms": [
+      0.619
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/python",
+    "phase": "repeat",
+    "seconds": 0.639,
+    "bytes": 43406848,
+    "build_ms": 47.646,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/python",
+    "phase": "edit",
+    "seconds": 2.05,
+    "bytes": 43406848,
+    "build_ms": 779.394,
+    "pod_command_ms": [
+      165.294
+    ],
+    "scan_RUN_changes_ms": [
+      13.647
+    ],
+    "commit_RUN_layer_ms": [
+      0.42
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/python",
+    "phase": "cold",
+    "seconds": 5.541,
+    "bytes": 43400192
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/python",
+    "phase": "repeat",
+    "seconds": 0.76,
+    "bytes": 43400192
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/python",
+    "phase": "edit",
+    "seconds": 1.962,
+    "bytes": 43400192
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/nginx",
+    "phase": "cold",
+    "seconds": 4.413,
+    "bytes": 61316096,
+    "build_ms": 3733.922,
+    "pod_command_ms": [
+      7.239
+    ],
+    "scan_RUN_changes_ms": [
+      12.966
+    ],
+    "commit_RUN_layer_ms": [
+      0.19
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/nginx",
+    "phase": "repeat",
+    "seconds": 0.471,
+    "bytes": 61316096,
+    "build_ms": 62.954,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/nginx",
+    "phase": "edit",
+    "seconds": 1.221,
+    "bytes": 61316096,
+    "build_ms": 622.966,
+    "pod_command_ms": [
+      5.901
+    ],
+    "scan_RUN_changes_ms": [
+      12.774
+    ],
+    "commit_RUN_layer_ms": [
+      0.16
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/nginx",
+    "phase": "cold",
+    "seconds": 5.565,
+    "bytes": 61316608
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/nginx",
+    "phase": "repeat",
+    "seconds": 0.655,
+    "bytes": 61316608
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/nginx",
+    "phase": "edit",
+    "seconds": 1.019,
+    "bytes": 61316608
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/postgres",
+    "phase": "cold",
+    "seconds": 8.492,
+    "bytes": 166905344,
+    "build_ms": 7673.935,
+    "pod_command_ms": [
+      816.387
+    ],
+    "scan_RUN_changes_ms": [
+      24.279
+    ],
+    "commit_RUN_layer_ms": [
+      8.042
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/postgres",
+    "phase": "repeat",
+    "seconds": 0.953,
+    "bytes": 166905344,
+    "build_ms": 153.123,
+    "pod_command_ms": [],
+    "scan_RUN_changes_ms": [],
+    "commit_RUN_layer_ms": []
+  },
+  {
+    "arch": "arm64",
+    "engine": "flashbake",
+    "case": "public/postgres",
+    "phase": "edit",
+    "seconds": 2.639,
+    "bytes": 166905344,
+    "build_ms": 2208.172,
+    "pod_command_ms": [
+      865.295
+    ],
+    "scan_RUN_changes_ms": [
+      27.656
+    ],
+    "commit_RUN_layer_ms": [
+      7.56
+    ]
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/postgres",
+    "phase": "cold",
+    "seconds": 10.511,
+    "bytes": 166865408
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/postgres",
+    "phase": "repeat",
+    "seconds": 1.232,
+    "bytes": 166865408
+  },
+  {
+    "arch": "arm64",
+    "engine": "rootless",
+    "case": "public/postgres",
+    "phase": "edit",
+    "seconds": 2.451,
+    "bytes": 166865408
+  }
+]

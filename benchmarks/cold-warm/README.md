@@ -1,3 +1,5 @@
+> Série historique · [Protocole actuel](../README.fr.md)
+
 # Builds à froid et après modification du code
 
 Durées médianes en millisecondes sur trois essais par moteur et par scénario, du lancement de la commande à la fin de l’export OCI gzip. [Les 36 mesures](results.csv) incluent le détail par étape.

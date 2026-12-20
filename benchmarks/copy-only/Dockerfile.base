@@ -1,0 +1,5 @@
+FROM mirror.gcr.io/library/ubuntu:24.04
+COPY node /usr/local/bin/node
+COPY runtime.dat /opt/runtime.dat
+WORKDIR /app
+CMD ["node","server.js"]

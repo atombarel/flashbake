@@ -1,0 +1,8 @@
+FROM debian:13-slim AS certs
+RUN apt-get update && apt-get install -y ca-certificates
+FROM scratch
+COPY --from=certs /etc/ssl/certs/ca-certificates.crt /kaniko/ssl/certs/ca-certificates.crt
+COPY executor /kaniko/executor
+ENV SSL_CERT_DIR=/kaniko/ssl/certs PATH=/usr/local/bin:/kaniko HOME=/root
+WORKDIR /workspace
+ENTRYPOINT ["/kaniko/executor"]
