@@ -2205,3 +2205,196 @@ fn independent_stages_share_an_ancestor_and_preserve_copy_order() {
     assert_eq!(fs::read_to_string(lab.path("out/again")).unwrap(), "same");
     assert_eq!(lab.ok(&["build", "-q", "ctx"]).stdout, cold.stdout);
 }
+
+type Entry = (String, u8, u32, u64, u64, u64, Vec<u8>, Option<String>);
+
+fn entries(reader: impl Read) -> Vec<Entry> {
+    let mut list = Vec::new();
+    for entry in tar::Archive::new(reader).entries().unwrap() {
+        let mut entry = entry.unwrap();
+        let mut content = Vec::new();
+        entry.read_to_end(&mut content).unwrap();
+        let h = entry.header();
+        list.push((
+            entry.path().unwrap().display().to_string(),
+            h.entry_type().as_byte(),
+            h.mode().unwrap(),
+            h.uid().unwrap(),
+            h.gid().unwrap(),
+            h.mtime().unwrap(),
+            content,
+            entry.link_name().unwrap().map(|l| l.display().to_string()),
+        ));
+    }
+    list
+}
+
+/// Compressed size and entries of every layer in an OCI archive.
+fn oci_layers(archive: &Path) -> Vec<(u64, Vec<Entry>)> {
+    let root = tempdir().unwrap();
+    tar::Archive::new(fs::File::open(archive).unwrap())
+        .unpack(root.path())
+        .unwrap();
+    let index: Value =
+        serde_json::from_slice(&fs::read(root.path().join("index.json")).unwrap()).unwrap();
+    let manifest: Value =
+        serde_json::from_slice(&blob(root.path(), &index["manifests"][0])).unwrap();
+    manifest["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| {
+            let data = blob(root.path(), d);
+            (data.len() as u64, entries(GzDecoder::new(&data[..])))
+        })
+        .collect()
+}
+
+fn names(layer: &[Entry]) -> Vec<&str> {
+    layer.iter().map(|e| e.0.trim_end_matches('/')).collect()
+}
+
+/// Build with a recipe kept outside the context, so every variant copies
+/// exactly the same context. Returns the layers and the flattened rootfs.
+fn build_variant(lab: &Lab, name: &str, recipe: &str) -> (Vec<(u64, Vec<Entry>)>, Vec<Entry>) {
+    lab.write(&format!("{name}.Dockerfile"), recipe);
+    lab.ok(&[
+        "build",
+        "-q",
+        "-f",
+        &format!("{name}.Dockerfile"),
+        "-o",
+        &format!("type=oci,dest={name}.tar"),
+        "-o",
+        &format!("type=tar,dest={name}-fs.tar"),
+        "ctx",
+    ]);
+    let mut fs = entries(fs::File::open(lab.path(&format!("{name}-fs.tar"))).unwrap());
+    fs.sort_by(|a, b| a.0.cmp(&b.0));
+    (oci_layers(&lab.path(&format!("{name}.tar"))), fs)
+}
+
+fn dependency_context(lab: &Lab) {
+    let noise: Vec<u8> = (0..300_000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    fs::create_dir_all(lab.path("ctx/a/sub")).unwrap();
+    fs::write(lab.path("ctx/a/big"), &noise).unwrap();
+    for i in 0..40 {
+        lab.write(&format!("ctx/a/sub/f{i}"), &format!("module {i}"));
+    }
+    symlink("big", lab.path("ctx/a/alias")).unwrap();
+    lab.write("ctx/a/h1", "shared inode");
+    fs::hard_link(lab.path("ctx/a/h1"), lab.path("ctx/a/h2")).unwrap();
+    lab.write("ctx/server.js", "console.log(1)");
+}
+
+#[test]
+fn copy_leaves_out_files_the_parent_layer_already_has() {
+    let lab = Lab::new("");
+    dependency_context(&lab);
+    let (layers, rootfs) = build_variant(&lab, "dedup", "FROM scratch\nCOPY a ./a\nCOPY . .\n");
+    let (reference, expected) = build_variant(
+        &lab,
+        "reference",
+        "FROM scratch\nCOPY a ./a\nCOPY --link . .\n",
+    );
+    // COPY --link keeps every file; the merged trees are identical anyway.
+    assert_eq!(rootfs, expected);
+    assert_eq!(layers[0].1, reference[0].1);
+    let full = names(&reference[1].1);
+    for path in ["a/big", "a/alias", "a/sub/f7", "a/h1", "server.js"] {
+        assert!(full.contains(&path), "{path} in {full:?}");
+    }
+    let kept = names(&layers[1].1);
+    for path in ["a/big", "a/alias", "a/sub", "a/sub/f7"] {
+        assert!(!kept.contains(&path), "{path} in {kept:?}");
+    }
+    // Shared inodes are written as a hard link pair and always kept.
+    for path in ["a/h1", "a/h2", "server.js"] {
+        assert!(kept.contains(&path), "{path} in {kept:?}");
+    }
+    assert!(layers[1].0 * 10 < reference[1].0, "{layers:?}");
+
+    // A dependency change reaches the first layer only, an application
+    // change the second layer only. Both trees stay complete.
+    lab.write("ctx/a/sub/f3", "changed");
+    let (changed, rootfs) = build_variant(&lab, "dedup", "FROM scratch\nCOPY a ./a\nCOPY . .\n");
+    let (_, expected) = build_variant(
+        &lab,
+        "reference",
+        "FROM scratch\nCOPY a ./a\nCOPY --link . .\n",
+    );
+    assert_eq!(rootfs, expected);
+    assert_ne!(changed[0].1, layers[0].1);
+    assert!(!names(&changed[1].1).contains(&"a/sub/f3"));
+    let f3 = rootfs.iter().find(|e| e.0 == "a/sub/f3").unwrap();
+    assert_eq!(f3.6, b"changed");
+    lab.write("ctx/server.js", "console.log(2)");
+    let (app, rootfs) = build_variant(&lab, "dedup", "FROM scratch\nCOPY a ./a\nCOPY . .\n");
+    assert_eq!(app[0].1, changed[0].1);
+    assert_eq!(names(&app[1].1), names(&changed[1].1));
+    let server = rootfs.iter().find(|e| e.0 == "server.js").unwrap();
+    assert_eq!(server.6, b"console.log(2)");
+}
+
+#[test]
+fn copy_keeps_files_whose_metadata_or_parent_differs() {
+    let lab = Lab::new("");
+    dependency_context(&lab);
+    // Different mode or owner: the second layer must carry the files.
+    for (name, recipe) in [
+        ("chmod", "FROM scratch\nCOPY a ./a\nCOPY --chmod=600 . .\n"),
+        ("chown", "FROM scratch\nCOPY a ./a\nCOPY --chown=5:6 . .\n"),
+        ("elsewhere", "FROM scratch\nCOPY a ./b\nCOPY . .\n"),
+    ] {
+        let (layers, _) = build_variant(&lab, name, recipe);
+        let kept = names(&layers[1].1);
+        assert!(kept.contains(&"a/big"), "{name}: {kept:?}");
+        assert!(kept.contains(&"a/sub/f7"), "{name}: {kept:?}");
+    }
+    // A directory replaced by a symlink in between hides its old files.
+    fs::create_dir(lab.path("ctx/swap")).unwrap();
+    symlink("elsewhere", lab.path("ctx/swap/sub")).unwrap();
+    let (layers, rootfs) = build_variant(
+        &lab,
+        "replaced",
+        "FROM scratch\nCOPY a ./a\nCOPY swap/ ./a/\nCOPY . .\n",
+    );
+    let (_, expected) = build_variant(
+        &lab,
+        "replaced-reference",
+        "FROM scratch\nCOPY a ./a\nCOPY swap/ ./a/\nCOPY --link . .\n",
+    );
+    assert_eq!(rootfs, expected);
+    let kept = names(&layers[2].1);
+    assert!(!kept.contains(&"a/big"), "{kept:?}");
+    assert!(
+        kept.contains(&"a/sub") && kept.contains(&"a/sub/f7"),
+        "{kept:?}"
+    );
+}
+
+#[test]
+fn copy_cache_entries_never_cross_parent_layers() {
+    let lab = Lab::new("");
+    dependency_context(&lab);
+    let (deduplicated, _) = build_variant(&lab, "dedup", "FROM scratch\nCOPY a ./a\nCOPY . .\n");
+    assert!(!names(&deduplicated[1].1).contains(&"a/big"));
+    // Same instruction, same context, different parent: a separate layer.
+    let (alone, rootfs) = build_variant(&lab, "alone", "FROM scratch\nCOPY . .\n");
+    assert!(names(&alone[0].1).contains(&"a/big"));
+    assert!(rootfs.iter().any(|e| e.0 == "a/sub/f7"));
+    // And the other way around, from the populated cache.
+    let (again, _) = build_variant(&lab, "dedup", "FROM scratch\nCOPY a ./a\nCOPY . .\n");
+    assert_eq!(again[1].1, deduplicated[1].1);
+    // Same path, type and metadata but other contents: never a match.
+    let (other, rootfs) = build_variant(
+        &lab,
+        "other",
+        "FROM scratch\nCOPY server.js ./a/big\nCOPY . .\n",
+    );
+    assert!(names(&other[1].1).contains(&"a/big"));
+    let big = rootfs.iter().find(|e| e.0 == "a/big").unwrap();
+    assert_eq!(big.6.len(), 300_000);
+}

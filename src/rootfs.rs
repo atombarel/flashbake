@@ -125,6 +125,37 @@ pub(crate) struct Changes {
     groups: Option<String>,
     #[serde(default)]
     attrs: std::collections::BTreeMap<PathBuf, crate::metadata::Attributes>,
+    /// Content digests of the regular files in this layer, recorded where the
+    /// bytes are already in hand. `None` means unknown, never "no files".
+    /// Old indexes decode as unknown and are hashed on demand.
+    #[serde(default)]
+    digests: Option<Digests>,
+}
+
+/// Path to `sha256:` digest. An empty value marks a hard link target: its
+/// inode is shared, so it is never a candidate for COPY deduplication.
+pub(crate) type Digests = std::collections::BTreeMap<PathBuf, String>;
+
+/// The single rule shared by layer creation and blob scans, so a layer's
+/// digests never depend on which of the two produced its index.
+pub(crate) fn note_digest(
+    digests: &mut Digests,
+    name: &Path,
+    content: Option<String>,
+    hardlink: Option<&Path>,
+) {
+    if name.file_name().is_none() {
+        return;
+    }
+    digests.remove(name);
+    if let Some(target) = hardlink {
+        digests.insert(target.to_owned(), String::new());
+    } else if let Some(digest) = content
+        && name != Path::new("etc/passwd")
+        && name != Path::new("etc/group")
+    {
+        digests.insert(name.to_owned(), digest);
+    }
 }
 
 pub(crate) fn index_path(store: &Store, d: &Descriptor) -> Result<PathBuf> {
@@ -247,6 +278,38 @@ impl Changes {
         Ok(changes)
     }
 
+    /// Index several layers at once. Each missing blob is fetched and read
+    /// by its own worker; the result keeps the order of `layers`.
+    fn scan_all(store: &Store, layers: &[Descriptor]) -> Result<Vec<Self>> {
+        if layers.len() <= 1 {
+            return layers.iter().map(|d| Self::scan(store, d)).collect();
+        }
+        let slots: Vec<_> = layers.iter().map(|_| std::sync::Mutex::new(None)).collect();
+        let first = |d: &Descriptor| layers.iter().position(|x| x == d).unwrap();
+        let jobs: Vec<_> = layers
+            .iter()
+            .enumerate()
+            .filter(|(i, d)| first(d) == *i)
+            .collect();
+        crate::parallel::try_for_each(
+            jobs.into_iter(),
+            crate::parallel::cores().clamp(2, 6),
+            |(i, d)| {
+                *slots[i].lock().unwrap() = Some(Self::scan(store, d)?);
+                Ok(())
+            },
+        )?;
+        let mut result: Vec<Self> = Vec::with_capacity(layers.len());
+        for (slot, d) in slots.into_iter().zip(layers) {
+            let changes = match slot.into_inner().unwrap() {
+                Some(changes) => changes,
+                None => result[first(d)].clone(),
+            };
+            result.push(changes);
+        }
+        Ok(result)
+    }
+
     fn save(&self, path: &Path) -> Result<()> {
         let mut bytes = Self::MAGIC.to_vec();
         bytes.reserve(self.entries.len().saturating_mul(48));
@@ -258,10 +321,59 @@ impl Changes {
 
     pub fn publish(&self, store: &Store, d: &Descriptor) -> Result<()> {
         let path = index_path(store, d)?;
-        if !path.is_file() {
+        // The same blob always has the same entries. An index with digests
+        // can replace one without, so later COPY steps need not rehash it.
+        if self.digests.is_some() || !path.is_file() {
             self.save(&path)?;
         }
         Ok(())
+    }
+
+    pub fn set_digests(&mut self, digests: Digests) {
+        self.digests = Some(digests);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recorded_digests(store: &Store, d: &Descriptor) -> Option<Digests> {
+        Self::scan(store, d).unwrap().digests
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hashed_digests(store: &Store, d: &Descriptor) -> Digests {
+        Self::content_digests(store, d).unwrap()
+    }
+
+    /// Hash the regular files of a layer whose index has no digests yet.
+    /// Only reached when a COPY entry matches a lower file in every other
+    /// respect, so ordinary base images are never read a second time.
+    fn content_digests(store: &Store, d: &Descriptor) -> Result<Digests> {
+        let _elapsed = crate::timing::start("hash lower layer files");
+        let mut digests = Digests::new();
+        let mut tar = tar::Archive::new(store.reader(d)?);
+        for entry in tar.entries()? {
+            let mut entry = entry?;
+            let name = clean(&entry.path()?)?;
+            if d.internal_entry(&name)
+                || name
+                    .file_name()
+                    .is_none_or(|f| f.as_encoded_bytes().starts_with(b".wh."))
+            {
+                continue;
+            }
+            let kind = entry.header().entry_type();
+            if kind.is_hard_link() {
+                let target = clean(&entry.link_name()?.context("empty hard link")?)?;
+                note_digest(&mut digests, &name, None, Some(&target));
+            } else if kind.is_file() {
+                let mut writer = crate::store::DigestWriter::new(std::io::sink());
+                std::io::copy(&mut entry, &mut writer)?;
+                note_digest(&mut digests, &name, Some(writer.digest()), None);
+            } else {
+                note_digest(&mut digests, &name, None, None);
+            }
+        }
+        std::io::copy(&mut tar.into_inner(), &mut std::io::sink())?;
+        Ok(digests)
     }
 
     pub fn add(
@@ -348,6 +460,14 @@ pub struct Catalog {
     users: String,
     groups: String,
     attrs: HashMap<PathBuf, crate::metadata::Attributes>,
+    /// Known content digests of visible regular files.
+    digests: HashMap<PathBuf, String>,
+    /// Visible regular files from a layer without recorded digests, by layer.
+    pending: HashMap<PathBuf, usize>,
+    /// Directories only implied by a deeper entry. Their real metadata
+    /// depends on the extractor, so an explicit entry is never redundant.
+    implicit: std::collections::HashSet<PathBuf>,
+    windows: bool,
 }
 
 impl Catalog {
@@ -359,9 +479,10 @@ impl Catalog {
 
     /// Retain the stage's path table and apply only the newly added layers.
     pub fn update(&mut self, store: &Store, image: &Image) -> Result<()> {
-        if !image.layers.starts_with(&self.layers) {
+        if !image.layers.starts_with(&self.layers) || self.windows != image.windows() {
             *self = Self::default();
         }
+        self.windows = image.windows();
         let _elapsed = crate::timing::start("index layer metadata");
         let pending = &image.layers[self.layers.len()..];
         // Only a layer without any path metadata is read. Download those in
@@ -373,21 +494,24 @@ impl Catalog {
             }
         }
         store.materialize(unindexed)?;
-        for layer in pending {
-            let changes = Changes::scan(store, layer)?;
-            let changes = if image.windows() {
+        for (layer, changes) in pending.iter().zip(Changes::scan_all(store, pending)?) {
+            let index = self.layers.len();
+            let mut changes = if image.windows() {
                 changes.windows()
             } else {
                 changes
             };
+            let known = changes.digests.take();
             for (p, n, ..) in &changes.entries {
                 if matches!(n, Node::Opaque | Node::Whiteout) {
-                    self.nodes.retain(|name, _| {
+                    let keep = |name: &Path| {
                         !name.starts_with(p) || (name == p && matches!(n, Node::Opaque))
-                    });
-                    self.attrs.retain(|name, _| {
-                        !name.starts_with(p) || (name == p && matches!(n, Node::Opaque))
-                    });
+                    };
+                    self.nodes.retain(|name, _| keep(name));
+                    self.attrs.retain(|name, _| keep(name));
+                    self.digests.retain(|name, _| keep(name));
+                    self.pending.retain(|name, _| keep(name));
+                    self.implicit.retain(|name| keep(name));
                     if Path::new("etc/passwd").starts_with(p) {
                         self.users.clear();
                     }
@@ -410,6 +534,7 @@ impl Catalog {
                     if parent.as_os_str().is_empty() || self.nodes.contains_key(parent) {
                         break;
                     }
+                    self.implicit.insert(parent.to_owned());
                     self.nodes.insert(
                         parent.to_owned(),
                         (
@@ -423,13 +548,98 @@ impl Catalog {
                         ),
                     );
                 }
+                // A non-directory hides the whole lower subtree.
+                if !matches!(n, Node::Dir) && matches!(self.nodes.get(&p), Some((Node::Dir, _))) {
+                    let keep = |name: &Path| name == p || !name.starts_with(&p);
+                    self.nodes.retain(|name, _| keep(name));
+                    self.attrs.retain(|name, _| keep(name));
+                    self.digests.retain(|name, _| keep(name));
+                    self.pending.retain(|name, _| keep(name));
+                    self.implicit.retain(|name| keep(name));
+                }
+                self.implicit.remove(&p);
                 self.attrs.remove(&p);
+                self.digests.remove(&p);
+                self.pending.remove(&p);
+                if matches!(n, Node::File | Node::FileAt(_)) && !self.windows {
+                    match &known {
+                        Some(digests) => {
+                            if let Some(d) = digests.get(&p).filter(|d| !d.is_empty()) {
+                                self.digests.insert(p.clone(), d.clone());
+                            }
+                        }
+                        None => {
+                            self.pending.insert(p.clone(), index);
+                        }
+                    }
+                }
                 self.nodes.insert(p, (n, info));
+            }
+            // A hard link into a lower layer shares that file's inode.
+            for (p, d) in known.iter().flatten() {
+                if d.is_empty() {
+                    self.digests.remove(p);
+                    self.pending.remove(p);
+                }
             }
             self.attrs.extend(changes.attrs);
             self.layers.push(layer.clone());
         }
         Ok(())
+    }
+
+    /// The content digest of a visible regular file, if it can be known.
+    /// A file from a layer without digests is hashed from that layer once.
+    pub fn file_digest(&mut self, store: &Store, path: &Path) -> Result<Option<&str>> {
+        if let Some(&index) = self.pending.get(path) {
+            let layer = &self.layers[index];
+            let digests = Changes::content_digests(store, layer)?;
+            // Keep the hashes for later builds. Entries are unchanged.
+            if let Ok(mut changes) = Changes::scan(store, layer)
+                && changes.digests.is_none()
+            {
+                changes.digests = Some(digests.clone());
+                changes.save(&index_path(store, layer)?)?;
+            }
+            self.pending.retain(|p, i| {
+                if *i != index {
+                    return true;
+                }
+                if let Some(d) = digests.get(p).filter(|d| !d.is_empty()) {
+                    self.digests.insert(p.clone(), d.clone());
+                }
+                false
+            });
+        }
+        Ok(self.digests.get(path).map(String::as_str))
+    }
+
+    /// Whether `path` is visible exactly as `node` with this metadata, below
+    /// real directories only. A match never depends on the file contents.
+    pub(crate) fn same_entry(
+        &self,
+        path: &Path,
+        node: &Node,
+        info: &FileInfo,
+        attrs: &crate::metadata::Attributes,
+    ) -> bool {
+        let Some((current, existing)) = self.nodes.get(path) else {
+            return false;
+        };
+        let kind = match (current, node) {
+            (Node::File | Node::FileAt(_), Node::File | Node::FileAt(_)) => true,
+            (Node::Dir, Node::Dir) => !self.implicit.contains(path),
+            (Node::Link(a), Node::Link(b)) => a == b,
+            _ => false,
+        };
+        kind && existing == info
+            && self
+                .attrs
+                .get(path)
+                .map_or(attrs.is_empty(), |a| a == attrs)
+            && path.ancestors().skip(1).all(|p| {
+                p.as_os_str().is_empty() || matches!(self.nodes.get(p), Some((Node::Dir, _)))
+            })
     }
 
     pub fn destination(&self, path: &str) -> Result<PathBuf> {
@@ -1461,6 +1671,149 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn test_store(root: &Path) -> Store {
         Store::locked_in(root, false).unwrap()
+    }
+
+    fn layer(store: &Store, build: impl FnOnce(&mut tar::Builder<Vec<u8>>)) -> Descriptor {
+        let mut archive = tar::Builder::new(Vec::new());
+        build(&mut archive);
+        store
+            .put(crate::store::LAYER, &archive.into_inner().unwrap())
+            .unwrap()
+    }
+
+    fn header(kind: tar::EntryType, mode: u32, size: u64) -> tar::Header {
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(kind);
+        h.set_mode(mode);
+        h.set_size(size);
+        h.set_mtime(0);
+        h.set_uid(0);
+        h.set_gid(0);
+        h
+    }
+
+    fn file(tar: &mut tar::Builder<Vec<u8>>, name: &str, data: &[u8]) {
+        let mut h = header(tar::EntryType::Regular, 0o644, data.len() as u64);
+        tar.append_data(&mut h, name, data).unwrap();
+    }
+
+    fn dir(tar: &mut tar::Builder<Vec<u8>>, name: &str) {
+        let mut h = header(tar::EntryType::Directory, 0o755, 0);
+        tar.append_data(&mut h, name, std::io::empty()).unwrap();
+    }
+
+    type Snapshot = (
+        Vec<(PathBuf, Node, FileInfo)>,
+        Vec<(PathBuf, String)>,
+        Vec<(PathBuf, usize)>,
+        Vec<PathBuf>,
+        String,
+    );
+
+    fn snapshot(c: &Catalog) -> Snapshot {
+        let mut nodes: Vec<_> = c
+            .nodes
+            .iter()
+            .map(|(p, (n, i))| (p.clone(), n.clone(), *i))
+            .collect();
+        nodes.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut digests: Vec<_> = c.digests.clone().into_iter().collect();
+        digests.sort();
+        let mut pending: Vec<_> = c.pending.clone().into_iter().collect();
+        pending.sort();
+        let mut implicit: Vec<_> = c.implicit.iter().cloned().collect();
+        implicit.sort();
+        (nodes, digests, pending, implicit, c.users.clone())
+    }
+
+    fn sha(data: &[u8]) -> String {
+        format!("sha256:{}", crate::store::hash(data))
+    }
+
+    #[test]
+    fn catalog_digests_follow_replacements_links_and_parallel_scans() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let first = layer(&store, |t| {
+            dir(t, "d");
+            file(t, "d/f", b"one");
+            file(t, "d/h", b"two");
+            let mut link = header(tar::EntryType::Link, 0o644, 0);
+            t.append_link(&mut link, "d/l", "d/h").unwrap();
+            file(t, "etc/passwd", b"app:x:1:1::/:/bin/sh\n");
+            let mut symlink = header(tar::EntryType::Symlink, 0o777, 0);
+            t.append_link(&mut symlink, "s", "d/f").unwrap();
+            file(t, "x/y", b"implied parent");
+            dir(t, "r");
+            file(t, "r/old", b"hidden by a file");
+            file(t, "gone", b"whited out");
+        });
+        let second = layer(&store, |t| {
+            file(t, "r", b"file over a directory");
+            file(t, "d/f", b"three");
+            file(t, ".wh.gone", b"");
+        });
+        let third = layer(&store, |t| dir(t, "r"));
+        let mut image = Image::empty(&crate::platform::Platform::host().unwrap());
+        image.layers = vec![first.clone(), second.clone(), third.clone(), second.clone()];
+
+        let mut parallel = Catalog::load(&store, &image).unwrap();
+        let mut serial = Catalog::default();
+        let mut prefix = image.clone();
+        for n in 1..=image.layers.len() {
+            prefix.layers = image.layers[..n].to_vec();
+            serial.update(&store, &prefix).unwrap();
+        }
+        assert_eq!(snapshot(&parallel), snapshot(&serial));
+
+        // Hidden entries are gone, implicit directories are not "identical".
+        assert!(!parallel.exists(Path::new("r/old")));
+        assert!(!parallel.exists(Path::new("gone")));
+        let info = FileInfo {
+            uid: 0,
+            gid: 0,
+            mode: 0o755,
+            mtime: 0,
+        };
+        let none = crate::metadata::Attributes::new();
+        assert!(parallel.same_entry(Path::new("d"), &Node::Dir, &info, &none));
+        assert!(!parallel.same_entry(Path::new("x"), &Node::Dir, &info, &none));
+        assert!(!parallel.same_entry(Path::new("d/f"), &Node::Dir, &info, &none));
+        let file_info = FileInfo {
+            mode: 0o644,
+            ..info
+        };
+        assert!(parallel.same_entry(Path::new("d/f"), &Node::File, &file_info, &none));
+        assert!(!parallel.same_entry(Path::new("d/f"), &Node::File, &info, &none));
+
+        // Scanned indexes have no digests; the matching layer is hashed once.
+        assert!(Changes::recorded_digests(&store, &second).is_none());
+        let three = sha(b"three");
+        assert_eq!(
+            parallel.file_digest(&store, Path::new("d/f")).unwrap(),
+            Some(three.as_str())
+        );
+        assert!(Changes::recorded_digests(&store, &second).is_some());
+        // The repeated top layer turned the directory back into a file.
+        assert_eq!(
+            parallel.file_digest(&store, Path::new("r")).unwrap(),
+            Some(sha(b"file over a directory").as_str())
+        );
+        for unknown in ["d/h", "d/l", "etc/passwd", "s", "d", "missing"] {
+            assert_eq!(
+                parallel.file_digest(&store, Path::new(unknown)).unwrap(),
+                None,
+                "{unknown}"
+            );
+        }
+        assert_eq!(
+            parallel.file_digest(&store, Path::new("x/y")).unwrap(),
+            Some(sha(b"implied parent").as_str())
+        );
+        // A fresh catalog now reads the upgraded indexes without hashing.
+        let reloaded = Catalog::load(&store, &image).unwrap();
+        assert!(reloaded.pending.is_empty());
+        assert_eq!(reloaded.digests, parallel.digests);
     }
 
     #[test]

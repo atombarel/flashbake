@@ -207,7 +207,15 @@ pub struct Store {
     inflight: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
     >,
+    // One authenticated client per source repository, shared by the
+    // workers that fetch several base layers at once.
+    registries: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, Remote>>>,
+    /// Context file digests computed by this process (see `context::Memo`).
+    pub(crate) hashes: std::sync::Arc<crate::context::Memo>,
 }
+
+type Remote =
+    std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<crate::registry_config::Registry>>>>;
 impl Store {
     pub fn untracked(&self) -> Self {
         Self {
@@ -261,6 +269,8 @@ impl Store {
             origins: Default::default(),
             fetches: Default::default(),
             inflight: Default::default(),
+            registries: Default::default(),
+            hashes: Default::default(),
             steps: Default::default(),
         })
     }
@@ -287,19 +297,39 @@ impl Store {
                 desc.digest
             );
             let image = crate::registry::reference(&source)?;
-            let registry = crate::registry_config::Registry::open(&image)?;
-            registry.retry(|| {
-                Ok(registry.client.auth(
-                    &image,
-                    &registry.auth,
-                    oci_client::RegistryOperation::Pull,
-                )?)
-            })?;
+            let registry = self.registry(&source, &image)?;
             self.download(desc, || {
                 crate::registry::fetch(self, &registry, &image, desc)
             })?;
         }
         Ok(path)
+    }
+    fn registry(
+        &self,
+        source: &str,
+        image: &oci_client::Reference,
+    ) -> Result<std::sync::Arc<crate::registry_config::Registry>> {
+        let slot = self
+            .registries
+            .lock()
+            .unwrap()
+            .entry(source.to_owned())
+            .or_default()
+            .clone();
+        // Concurrent fetches from one repository wait for a single handshake.
+        let mut slot = slot.lock().unwrap();
+        if let Some(registry) = &*slot {
+            return Ok(registry.clone());
+        }
+        let registry = crate::registry_config::Registry::open(image)?;
+        registry.retry(|| {
+            Ok(registry
+                .client
+                .auth(image, &registry.auth, oci_client::RegistryOperation::Pull)?)
+        })?;
+        let registry = std::sync::Arc::new(registry);
+        *slot = Some(registry.clone());
+        Ok(registry)
     }
     // Concurrent readers of one remote blob (a catalog scan, the pod
     // preparation thread, a RUN miss) share a single download.
@@ -348,14 +378,7 @@ impl Store {
         let mut jobs = Vec::new();
         for (source, layers) in groups {
             let image = crate::registry::reference(&source)?;
-            let registry = crate::registry_config::Registry::open(&image)?;
-            registry.retry(|| {
-                Ok(registry.client.auth(
-                    &image,
-                    &registry.auth,
-                    oci_client::RegistryOperation::Pull,
-                )?)
-            })?;
+            let registry = self.registry(&source, &image)?;
             jobs.extend(layers.into_iter().map(|d| (sources.len(), d)));
             sources.push((image, registry));
         }
@@ -487,7 +510,7 @@ impl Store {
                 use gzp::{ZWriter, par::compress::ParCompressBuilder};
                 let mut encoder = ParCompressBuilder::<gzip::StableGzip>::new()
                     .buffer_size(512 * 1024)?
-                    .num_threads(crate::parallel::cores().min(4))?
+                    .num_threads(gzip_threads(payload))?
                     .compression_level(level)
                     .from_writer(blob);
                 let digest = encode(&mut encoder)?;
@@ -561,6 +584,13 @@ impl Store {
             &serde_json::to_vec(layer)?,
         )
     }
+}
+
+// Blocks are 512 KiB and independent of the thread count (see gzip.rs), so
+// more workers never change the bytes. Keep one worker per few blocks.
+fn gzip_threads(payload: u64) -> usize {
+    let blocks = usize::try_from(payload / (512 * 1024)).unwrap_or(usize::MAX);
+    crate::parallel::cores().min(12).min(blocks.max(2))
 }
 
 pub type BlobWriter = DigestWriter<BufWriter<NamedTempFile>>;

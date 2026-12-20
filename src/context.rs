@@ -2,7 +2,9 @@
 use crate::{
     metadata::{self, Attributes},
     permissions::Mode,
-    rootfs::{ACCOUNT_LIMIT, Catalog, Changes, FileInfo, Node, clean, resolve},
+    rootfs::{
+        ACCOUNT_LIMIT, Catalog, Changes, Digests, FileInfo, Node, clean, note_digest, resolve,
+    },
     store::{Descriptor, DigestWriter, Image, Layer, LayerTar, Store, key},
 };
 use anyhow::{Context, Result, bail, ensure};
@@ -18,6 +20,7 @@ use std::{
 use walkdir::{WalkDir, os::unix::FileTypeExt as _};
 
 mod stat_cache;
+pub use stat_cache::Memo;
 use stat_cache::{Stamp, StatCache};
 
 fn regular(path: &Path) -> Result<File> {
@@ -44,9 +47,13 @@ struct CopyInput {
 }
 
 impl CopyInput {
-    fn prepare(&mut self, item: &Item) -> Result<()> {
+    /// `strict` rejects a file whose stamp changed while it was hashed. A
+    /// matching stamp lets the digest serve later COPY steps of this build.
+    fn prepare(&mut self, item: &Item, strict: bool, memo: Option<&Memo>) -> Result<()> {
         self.digest = match &item.source {
             Source::File(p) => {
+                #[cfg(test)]
+                tests::HASHED.with(|n| n.set(n.get() + 1));
                 let mut file = regular(p)?.take(item.size.saturating_add(1));
                 let mut writer = DigestWriter::new(io::sink());
                 let size = if let Some(data) = &mut self.bytes {
@@ -60,14 +67,15 @@ impl CopyInput {
                     )?
                 };
                 ensure!(size == item.size, "source changed: {}", p.display());
+                let digest = writer.digest();
                 if let Some(stamp) = &item.stamp {
-                    ensure!(
-                        Stamp::of(&file.get_ref().metadata()?) == **stamp,
-                        "source changed: {}",
-                        p.display()
-                    );
+                    let same = Stamp::of(&file.get_ref().metadata()?) == **stamp;
+                    ensure!(same || !strict, "source changed: {}", p.display());
+                    if same && let Some(memo) = memo {
+                        memo.remember(stamp, &digest);
+                    }
                 }
-                writer.digest()
+                digest
             }
             other => key(other)?,
         };
@@ -403,8 +411,30 @@ impl Item {
         input: Option<&mut CopyInput>,
         windows: bool,
     ) -> Result<()> {
+        self.append_tracked(tar, changes, input, windows, None)
+    }
+
+    /// Also record what this entry means for content digests of the layer.
+    fn append_tracked(
+        &self,
+        tar: &mut LayerTar<'_>,
+        changes: &mut Changes,
+        mut input: Option<&mut CopyInput>,
+        windows: bool,
+        digests: Option<&mut Digests>,
+    ) -> Result<()> {
         let offset = tar.get_ref().offset();
-        self.append_to(tar, Some(changes), input, windows)?;
+        self.append_to(tar, Some(changes), input.as_deref_mut(), windows)?;
+        if let Some(digests) = digests {
+            match &self.source {
+                Source::File(_) => {
+                    let digest = input.map(|i| i.digest.clone()).filter(|d| !d.is_empty());
+                    note_digest(digests, &self.path, digest, None);
+                }
+                Source::Hardlink(target) => note_digest(digests, &self.path, None, Some(target)),
+                _ => note_digest(digests, &self.path, None, None),
+            }
+        }
         let node = match &self.source {
             Source::Directory => Node::Dir,
             Source::Link(dest) => Node::Link(dest.clone()),
@@ -786,14 +816,26 @@ impl ContextFiles<'_> {
         let stats = (!no_cache && self.source_catalog.is_none())
             .then(|| StatCache::open(self, &spec.sources))
             .flatten();
-        let items = self.collect_inner(image, cache, spec, stats.is_some())?;
+        let items = self.collect_inner(image, cache, spec)?;
+        // COPY --link layers must stay valid on any parent. Windows layers
+        // carry their own metadata files and are never deduplicated.
+        let base = (!spec.link && !image.windows()).then_some(cache);
         self.layer_with_cache(
             items.into_values().collect(),
             gzip_level,
             no_cache,
             image.windows(),
             stats,
+            base,
+            self.memo(),
         )
+    }
+
+    // Digests of files in the real build context can serve every COPY of
+    // this build. Stage outputs and archives live in temporary trees.
+    fn memo(&self) -> Option<&Memo> {
+        (self.source_catalog.is_none() && !self.root.starts_with(&self.store.root))
+            .then_some(&*self.store.hashes)
     }
 
     pub fn collect(
@@ -802,7 +844,7 @@ impl ContextFiles<'_> {
         cache: &mut Catalog,
         spec: &Copy,
     ) -> Result<BTreeMap<PathBuf, Item>> {
-        self.collect_inner(image, cache, spec, false)
+        self.collect_inner(image, cache, spec)
     }
 
     fn collect_inner(
@@ -810,7 +852,6 @@ impl ContextFiles<'_> {
         image: &Image,
         cache: &mut Catalog,
         spec: &Copy,
-        record_stamps: bool,
     ) -> Result<BTreeMap<PathBuf, Item>> {
         let mut files = Vec::new();
         let excludes = Ignore::patterns(spec.exclude.iter().map(String::as_str))?;
@@ -840,7 +881,9 @@ impl ContextFiles<'_> {
         let empty = Catalog::default();
         let (view, dest, uid, gid) = spec.destination(self.store, image, cache, &empty)?;
         let as_dir = spec.dest.ends_with('/') || view.is_dir(&dest) || files.len() > 1;
-        let mut items = BTreeMap::new();
+        // The walk itself only reads directories, in layer order. Reading
+        // metadata and extended attributes per entry is the expensive part.
+        let mut found = Vec::new();
         for (original, file, parents) in files {
             let dir = file.is_dir();
             let target = if let Some(parents) = parents {
@@ -876,7 +919,6 @@ impl ContextFiles<'_> {
                 } else {
                     target.clone()
                 };
-                add_parents(&mut items, view, &path, uid, gid)?;
                 let is_root = dir && e.path() == file;
                 let owner = if is_root || spec.owner.is_some() {
                     (uid, gid)
@@ -886,36 +928,70 @@ impl ContextFiles<'_> {
                         .and_then(|catalog| catalog.ids(rel))
                         .unwrap_or((uid, gid))
                 };
-                let meta = fs::symlink_metadata(e.path())?;
-                let mut item = Item::with_metadata(
-                    e.path(),
-                    path.clone(),
-                    Some(owner),
-                    is_root.then_some(0o755),
-                    &meta,
-                )?;
-                if record_stamps && meta.is_file() {
-                    item.stamp = Some(Box::new(Stamp::of(&meta)));
-                }
-                if let Some(catalog) = self.source_catalog {
-                    let rel = e.path().strip_prefix(self.root)?;
-                    if let Some(device) = catalog.device(rel) {
-                        item.source = Source::Device(device);
-                    }
-                    if let Some(attrs) = catalog.attrs(rel) {
-                        item.attrs.clone_from(attrs);
-                    }
-                    if !is_root && let Some((mode, _)) = catalog.mode_time(rel) {
-                        item.mode = mode;
-                    }
-                }
-                if let Some(mode) = &spec.mode
-                    && !e.file_type().is_symlink()
-                {
-                    item.mode = mode.apply(item.mode, e.file_type().is_dir())?;
-                }
-                items.insert(path, item);
+                found.push(Found {
+                    symlink: e.file_type().is_symlink(),
+                    dir: e.file_type().is_dir(),
+                    source: e.into_path(),
+                    path,
+                    is_root,
+                    owner,
+                });
             }
+        }
+        let read = |f: &Found| -> Result<Item> {
+            let meta = fs::symlink_metadata(&f.source)?;
+            let mut item = Item::with_metadata(
+                &f.source,
+                f.path.clone(),
+                Some(f.owner),
+                f.is_root.then_some(0o755),
+                &meta,
+            )?;
+            if meta.is_file() {
+                item.stamp = Some(Box::new(Stamp::of(&meta)));
+            }
+            if let Some(catalog) = self.source_catalog {
+                let rel = f.source.strip_prefix(self.root)?;
+                if let Some(device) = catalog.device(rel) {
+                    item.source = Source::Device(device);
+                }
+                if let Some(attrs) = catalog.attrs(rel) {
+                    item.attrs.clone_from(attrs);
+                }
+                if !f.is_root
+                    && let Some((mode, _)) = catalog.mode_time(rel)
+                {
+                    item.mode = mode;
+                }
+            }
+            if let Some(mode) = &spec.mode
+                && !f.symlink
+            {
+                item.mode = mode.apply(item.mode, f.dir)?;
+            }
+            Ok(item)
+        };
+        const CHUNK: usize = 256;
+        let threads = if found.len() >= 8 * CHUNK {
+            crate::parallel::cores().min(8)
+        } else {
+            1
+        };
+        let mut read_items: Vec<Option<Item>> = vec![None; found.len()];
+        crate::parallel::try_for_each(
+            found.chunks(CHUNK).zip(read_items.chunks_mut(CHUNK)),
+            threads,
+            |(entries, slots)| {
+                for (f, slot) in entries.iter().zip(slots) {
+                    *slot = Some(read(f)?);
+                }
+                Ok(())
+            },
+        )?;
+        let mut items = BTreeMap::new();
+        for (f, item) in found.into_iter().zip(read_items) {
+            add_parents(&mut items, view, &f.path, uid, gid)?;
+            items.insert(f.path, item.context("unread COPY entry")?);
         }
         Ok(items)
     }
@@ -927,9 +1003,12 @@ impl ContextFiles<'_> {
         no_cache: bool,
         windows: bool,
     ) -> Result<(Layer, bool)> {
-        self.layer_with_cache(items, gzip_level, no_cache, windows, None)
+        self.layer_with_cache(items, gzip_level, no_cache, windows, None, None, None)
     }
 
+    /// `base` is the catalog of the image that receives this layer. Entries
+    /// it already shows identically are left out of the layer.
+    #[allow(clippy::too_many_arguments)]
     fn layer_with_cache(
         &self,
         mut items: Vec<Item>,
@@ -937,6 +1016,8 @@ impl ContextFiles<'_> {
         no_cache: bool,
         windows: bool,
         stats: Option<StatCache>,
+        base: Option<&mut Catalog>,
+        memo: Option<&Memo>,
     ) -> Result<(Layer, bool)> {
         let mut links = Hardlinks::new();
         for item in &mut items {
@@ -945,11 +1026,19 @@ impl ContextFiles<'_> {
             }
             item.deduplicate(&mut links);
         }
-        let cache_id = |inputs: &[CopyInput]| {
+        let (mut skip, candidates) = match base.as_deref() {
+            Some(base) => redundant(base, &items),
+            None => (vec![false; items.len()], Vec::new()),
+        };
+        // The layer is a function of the entries it contains, so the key
+        // names exactly those. Skipped entries are listed separately: a hit
+        // only happens after the same decisions against the current parent.
+        let cache_id = |inputs: &[CopyInput], skip: &[bool]| {
             let keys: Vec<_> = items
                 .iter()
                 .zip(inputs)
-                .map(|(item, input)| {
+                .zip(skip)
+                .map(|((item, input), skipped)| {
                     (
                         &item.path,
                         item.mode,
@@ -958,19 +1047,22 @@ impl ContextFiles<'_> {
                         item.mtime,
                         &item.attrs,
                         &input.digest,
+                        skipped,
                     )
                 })
                 .collect();
             key((
                 if windows {
-                    "copy-windows-v1"
+                    "copy-windows-v2"
                 } else {
-                    "copy-v4"
+                    "copy-v5"
                 },
                 gzip_level,
                 keys,
             ))
         };
+        let memo = memo.filter(|_| !no_cache);
+        let strict = stats.is_some();
         // On a push-only solve favor small files over large sequential
         // reads. Keep the second pass off high-latency storage where possible.
         let (mut budget, per_file) = if self.store.lazy_push && items.len() >= 4096 {
@@ -982,7 +1074,11 @@ impl ContextFiles<'_> {
             .iter()
             .map(|item| {
                 let mut input = CopyInput::default();
-                if let Some(digest) = stats.as_ref().and_then(|s| s.lookup(item)) {
+                if let Some(digest) = stats
+                    .as_ref()
+                    .and_then(|s| s.lookup(item))
+                    .or_else(|| memo.and_then(|m| m.lookup(item)))
+                {
                     input.digest = digest;
                 } else if !no_cache
                     && matches!(item.source, Source::File(_))
@@ -994,59 +1090,123 @@ impl ContextFiles<'_> {
                 input
             })
             .collect();
-        let id = if no_cache {
-            None
-        } else {
-            let mut pending = Vec::new();
-            for (item, input) in items.iter().zip(&mut inputs) {
-                if input.digest.is_empty() {
-                    pending.push((item, input));
-                }
+        // Without a cache only possibly redundant files are hashed up front.
+        let mut wanted = vec![!no_cache; items.len()];
+        for &i in &candidates {
+            wanted[i] = true;
+        }
+        let mut pending = Vec::new();
+        for ((item, input), wanted) in items.iter().zip(&mut inputs).zip(wanted) {
+            if wanted && input.digest.is_empty() {
+                pending.push((item, input));
             }
-            let dirty = stats.is_some() && pending.iter().any(|(item, _)| item.stamp.is_some());
-            let threads = if pending.len() >= 64
-                || pending.len() > 1 && Item::payload(&items) >= 1024 * 1024
-            {
+        }
+        let dirty = stats.is_some() && pending.iter().any(|(item, _)| item.stamp.is_some());
+        let threads =
+            if pending.len() >= 64 || pending.len() > 1 && Item::payload(&items) >= 1024 * 1024 {
                 crate::parallel::cores().min(8)
             } else {
                 1
             };
-            crate::parallel::try_for_each(pending.into_iter(), threads, |(item, input)| {
-                input.prepare(item)
-            })?;
-            if dirty && let Some(cache) = &stats {
-                // A missing or unwritable sidecar only costs another hash next time.
-                let _ = cache.save(&items, &inputs);
+        crate::parallel::try_for_each(pending.into_iter(), threads, |(item, input)| {
+            input.prepare(item, strict, memo)
+        })?;
+        if dirty && let Some(cache) = &stats {
+            // A missing or unwritable sidecar only costs another hash next time.
+            let _ = cache.save(&items, &inputs);
+        }
+        if let Some(base) = base {
+            let _elapsed = crate::timing::start("compare COPY with parent");
+            for i in candidates {
+                // An unreadable parent layer only costs a larger layer.
+                if let Ok(Some(digest)) = base.file_digest(self.store, &items[i].path) {
+                    skip[i] = digest == inputs[i].digest;
+                }
             }
-            let id = cache_id(&inputs)?;
+        }
+        let id = if no_cache {
+            None
+        } else {
+            let id = cache_id(&inputs, &skip)?;
             if let Some(layer) = self.store.cached_step(&id)? {
                 return Ok((layer, true));
             }
             Some(id)
         };
+        let payload = items
+            .iter()
+            .zip(&skip)
+            .filter(|(_, skipped)| !**skipped)
+            .fold(0u64, |sum, (item, _)| sum.saturating_add(item.size));
         let mut changes = Changes::default();
-        let layer = self
-            .store
-            .make_layer(gzip_level, Item::payload(&items), |tar| {
-                if windows {
-                    crate::winlayers::roots(tar)?;
+        let mut digests = Digests::new();
+        let layer = self.store.make_layer(gzip_level, payload, |tar| {
+            if windows {
+                crate::winlayers::roots(tar)?;
+            }
+            for ((item, input), skipped) in items.iter().zip(&mut inputs).zip(&skip) {
+                if no_cache && !matches!(item.source, Source::File(_)) {
+                    input.prepare(item, strict, None)?;
                 }
-                for (item, input) in items.iter().zip(&mut inputs) {
-                    if no_cache && !matches!(item.source, Source::File(_)) {
-                        input.prepare(item)?;
-                    }
-                    item.append_layer(tar, &mut changes, Some(input), windows)?;
+                if *skipped {
+                    continue;
                 }
-                Ok(())
-            })?;
+                let digests = if windows { None } else { Some(&mut digests) };
+                item.append_tracked(tar, &mut changes, Some(input), windows, digests)?;
+            }
+            Ok(())
+        })?;
+        if !windows {
+            changes.set_digests(digests);
+        }
         changes.publish(self.store, &layer.blob)?;
         let id = match id {
             Some(id) => id,
-            None => cache_id(&inputs)?,
+            None => cache_id(&inputs, &skip)?,
         };
         self.store.remember(&id, &layer)?;
         Ok((layer, false))
     }
+}
+
+struct Found {
+    source: PathBuf,
+    path: PathBuf,
+    is_root: bool,
+    owner: (u32, u32),
+    symlink: bool,
+    dir: bool,
+}
+
+/// Mark the entries that would not change the parent image: same type,
+/// target, ownership, mode, timestamp and extended attributes, below real
+/// directories. Regular files are only candidates until their contents are
+/// compared. Shared inodes are written as hard links and always kept.
+fn redundant(base: &Catalog, items: &[Item]) -> (Vec<bool>, Vec<usize>) {
+    let mut skip = vec![false; items.len()];
+    let mut candidates = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        let node = match &item.source {
+            Source::Directory => Node::Dir,
+            Source::Link(target) => Node::Link(target.clone()),
+            Source::File(_) if item.inode.is_none() => Node::File,
+            _ => continue,
+        };
+        let info = FileInfo {
+            uid: item.uid,
+            gid: item.gid,
+            mode: item.mode & 0o7777,
+            mtime: item.mtime,
+        };
+        if base.same_entry(&item.path, &node, &info, &item.attrs) {
+            if node == Node::File {
+                candidates.push(i);
+            } else {
+                skip[i] = true;
+            }
+        }
+    }
+    (skip, candidates)
 }
 
 /// Emit a flattened image with the same hardlink and PAX rules as a layer.
@@ -1093,6 +1253,108 @@ pub fn append_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn entries(store: &Store, layer: &Layer) -> Vec<String> {
+        let mut names = Vec::new();
+        let mut tar = tar::Archive::new(store.reader(&layer.blob).unwrap());
+        for entry in tar.entries().unwrap() {
+            names.push(entry.unwrap().path().unwrap().display().to_string());
+        }
+        names
+    }
+
+    #[test]
+    fn copy_memoizes_digests_and_skips_what_the_parent_has() {
+        let context = tempfile::tempdir().unwrap();
+        let ctx = context.path();
+        fs::create_dir_all(ctx.join("a")).unwrap();
+        fs::write(ctx.join("a/x"), "x").unwrap();
+        fs::write(ctx.join("a/y"), "y").unwrap();
+        fs::write(ctx.join("a/h1"), "shared").unwrap();
+        fs::hard_link(ctx.join("a/h1"), ctx.join("a/h2")).unwrap();
+        std::os::unix::fs::symlink("x", ctx.join("a/s")).unwrap();
+        fs::write(ctx.join("b"), "b").unwrap();
+        // Only files changed safely before the hash are remembered.
+        std::thread::sleep(std::time::Duration::from_millis(3100));
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let ignore = Ignore::default();
+        let files = ContextFiles {
+            root: &ctx.canonicalize().unwrap(),
+            ignore: &ignore,
+            source_catalog: None,
+            store: &store,
+        };
+        let mut image = Image::empty(&crate::platform::Platform::host().unwrap());
+        let mut catalog = Catalog::default();
+        let spec = |sources: &str, dest: &str, link: bool| Copy {
+            sources: vec![sources.into()],
+            dest: dest.into(),
+            link,
+            ..Default::default()
+        };
+        HASHED.with(|n| n.set(0));
+        let (first, hit) = files
+            .copy(&image, &mut catalog, &spec("a", "a", false), false, None)
+            .unwrap();
+        assert!(!hit);
+        // a/h2 is written as a hard link to a/h1.
+        assert_eq!(HASHED.with(|n| n.get()), 3);
+        assert_eq!(store.hashes.len(), 3);
+        // Creation and a later scan of the blob apply the same digest rule.
+        let recorded = Changes::recorded_digests(&store, &first.blob).unwrap();
+        assert_eq!(recorded, Changes::hashed_digests(&store, &first.blob));
+        assert_eq!(recorded[Path::new("a/h1")], "");
+        assert!(!recorded.contains_key(Path::new("a/h2")));
+        image.append(&first);
+
+        HASHED.with(|n| n.set(0));
+        let (second, _) = files
+            .copy(&image, &mut catalog, &spec(".", ".", false), false, None)
+            .unwrap();
+        assert_eq!(HASHED.with(|n| n.get()), 1, "only b is new");
+        let names = entries(&store, &second);
+        for kept in ["b", "a/h1", "a/h2"] {
+            assert!(names.iter().any(|n| n == kept), "{kept} in {names:?}");
+        }
+        for skipped in ["a/x", "a/y", "a/s"] {
+            assert!(
+                !names.iter().any(|n| n == skipped),
+                "{skipped} in {names:?}"
+            );
+        }
+
+        // The same entries on a parent without `a` must not hit that layer.
+        let (alone, hit) = files
+            .copy(
+                &Image::empty(&crate::platform::Platform::host().unwrap()),
+                &mut Catalog::default(),
+                &spec(".", ".", false),
+                false,
+                None,
+            )
+            .unwrap();
+        assert!(!hit);
+        assert_ne!(alone.blob.digest, second.blob.digest);
+        assert!(entries(&store, &alone).iter().any(|n| n == "a/x"));
+
+        // COPY --link never depends on the parent.
+        let (linked, _) = files
+            .copy(&image, &mut catalog, &spec(".", ".", true), false, None)
+            .unwrap();
+        assert_eq!(linked.diff_id, alone.diff_id);
+
+        // Without a cache, the result is the same layer.
+        let (uncached, hit) = files
+            .copy(&image, &mut catalog, &spec(".", ".", false), true, None)
+            .unwrap();
+        assert!(!hit);
+        assert_eq!(uncached.diff_id, second.diff_id);
+    }
     #[test]
     fn ignore_patterns() {
         let rules =
