@@ -197,11 +197,16 @@ pub struct Store {
     pub steps: crate::cache::Steps,
     /// Registry push can retain references to remote layers in local tags.
     pub registry_push: bool,
-    /// A solve without RUN can also reuse trusted remote COPY records.
+    /// Keep registry-backed base layers and bound cache records remote until a
+    /// consumer demands their bytes (`path`, `reader` or `materialize`).
     pub lazy_push: bool,
     // A reference is registered by a registry manifest, never by an
     // untrusted layer URL. Presence in this map is not local availability.
     origins: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, String>>>,
+    fetches: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    inflight: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
+    >,
 }
 impl Store {
     pub fn untracked(&self) -> Self {
@@ -254,6 +259,8 @@ impl Store {
             registry_push: false,
             lazy_push: false,
             origins: Default::default(),
+            fetches: Default::default(),
+            inflight: Default::default(),
             steps: Default::default(),
         })
     }
@@ -288,10 +295,84 @@ impl Store {
                     oci_client::RegistryOperation::Pull,
                 )?)
             })?;
-            crate::registry::fetch(self, &registry, &image, desc)?;
+            self.download(desc, || {
+                crate::registry::fetch(self, &registry, &image, desc)
+            })?;
         }
         Ok(path)
     }
+    // Concurrent readers of one remote blob (a catalog scan, the pod
+    // preparation thread, a RUN miss) share a single download.
+    fn download(&self, desc: &Descriptor, fetch: impl FnOnce() -> Result<()>) -> Result<()> {
+        let slot = self
+            .inflight
+            .lock()
+            .unwrap()
+            .entry(desc.digest.clone())
+            .or_default()
+            .clone();
+        let _turn = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if !self.has(desc)? {
+            self.fetches
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            fetch()?;
+        }
+        Ok(())
+    }
+    /// A blob registered from a registry manifest whose bytes are not local.
+    pub fn is_remote(&self, desc: &Descriptor) -> bool {
+        self.origin(desc).is_some() && !self.has(desc).unwrap_or(false)
+    }
+
+    /// Fetch every missing remote blob in `blobs` before a consumer reads it.
+    /// A RUN worker is a separate process without the in-memory origin map,
+    /// and `path` would otherwise download one layer at a time. Each source
+    /// registry authenticates once, then the largest blobs start first.
+    pub fn materialize<'a>(&self, blobs: impl IntoIterator<Item = &'a Descriptor>) -> Result<()> {
+        let mut seen = std::collections::HashSet::new();
+        let mut groups = std::collections::BTreeMap::<String, Vec<&Descriptor>>::new();
+        for d in blobs {
+            if !seen.insert(&d.digest) || self.has(d)? {
+                continue;
+            }
+            if let Some(source) = self.origin(d) {
+                groups.entry(source).or_default().push(d);
+            }
+        }
+        if groups.is_empty() {
+            return Ok(());
+        }
+        ensure!(!crate::cli::offline(), "remote layers unavailable offline");
+        let _elapsed = crate::timing::start("fetch remote layers");
+        let mut sources = Vec::with_capacity(groups.len());
+        let mut jobs = Vec::new();
+        for (source, layers) in groups {
+            let image = crate::registry::reference(&source)?;
+            let registry = crate::registry_config::Registry::open(&image)?;
+            registry.retry(|| {
+                Ok(registry.client.auth(
+                    &image,
+                    &registry.auth,
+                    oci_client::RegistryOperation::Pull,
+                )?)
+            })?;
+            jobs.extend(layers.into_iter().map(|d| (sources.len(), d)));
+            sources.push((image, registry));
+        }
+        jobs.sort_by_key(|(_, d)| std::cmp::Reverse(d.size));
+        crate::parallel::try_for_each(jobs.into_iter(), 4, |(i, d)| {
+            let (image, registry) = &sources[i];
+            self.download(d, || crate::registry::fetch(self, registry, image, d))
+                .with_context(|| format!("fetching remote layer {}", d.digest))
+        })
+    }
+
+    /// Number of remote blobs downloaded on demand by this process.
+    #[cfg(test)]
+    pub fn fetched(&self) -> usize {
+        self.fetches.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn has(&self, desc: &Descriptor) -> Result<bool> {
         Ok(fs::metadata(self.root.join(desc.path()?))
             .is_ok_and(|m| m.is_file() && m.len() == desc.size))
@@ -449,6 +530,14 @@ impl Store {
         }
     }
 
+    /// A step may hit: either an imported record or any local step record.
+    /// Speculative work for a RUN miss (base unpack, pod layer decode) waits
+    /// for an actual miss unless this is false.
+    pub fn may_hit(&self) -> bool {
+        self.steps.imported()
+            || fs::read_dir(self.root.join("steps")).is_ok_and(|mut d| d.next().is_some())
+    }
+
     pub fn cached_step(&self, id: &str) -> Result<Option<Layer>> {
         let p = self.root.join("steps").join(id);
         if let Ok(bytes) = fs::read(p)
@@ -519,5 +608,259 @@ impl<W: Write> Write for DigestWriter<W> {
     }
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// A minimal anonymous OCI registry over plain HTTP on 127.0.0.1. It serves
+/// blobs only, and records every blob download and the peak concurrency.
+#[cfg(test)]
+pub(crate) mod fixture {
+    use super::*;
+    use std::{
+        collections::HashMap,
+        io::{BufRead, BufReader},
+        net::TcpListener,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    #[derive(Default)]
+    pub struct Counters {
+        pub gets: Mutex<HashMap<String, usize>>,
+        active: AtomicUsize,
+        pub peak: AtomicUsize,
+    }
+
+    pub struct Registry {
+        pub host: String,
+        pub counters: Arc<Counters>,
+        blobs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    }
+
+    impl Registry {
+        pub fn start(delay: Duration) -> Self {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let host = listener.local_addr().unwrap().to_string();
+            let counters = Arc::new(Counters::default());
+            let blobs = Arc::new(Mutex::new(HashMap::<String, Vec<u8>>::new()));
+            let (c, b) = (counters.clone(), blobs.clone());
+            std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { return };
+                    let (c, b) = (c.clone(), b.clone());
+                    std::thread::spawn(move || {
+                        let mut reader = BufReader::new(stream.try_clone().unwrap());
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).is_err() {
+                            return;
+                        }
+                        loop {
+                            let mut header = String::new();
+                            if reader.read_line(&mut header).unwrap_or(0) <= 2 {
+                                break;
+                            }
+                        }
+                        let mut parts = line.split_whitespace();
+                        let (method, path) =
+                            (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                        let digest = path.rsplit_once("/blobs/").map(|(_, d)| d.to_owned());
+                        let manifest = path.rsplit_once("/manifests/").map(|(_, r)| r.to_owned());
+                        let mut kind = "application/octet-stream".to_owned();
+                        let body = match (&digest, &manifest) {
+                            (Some(d), _) => b.lock().unwrap().get(d).cloned(),
+                            (_, Some(r)) => b
+                                .lock()
+                                .unwrap()
+                                .get(&format!("manifest:{r}"))
+                                .cloned()
+                                .inspect(|body| {
+                                    kind = serde_json::from_slice::<Value>(body)
+                                        .ok()
+                                        .and_then(|v| v["mediaType"].as_str().map(str::to_owned))
+                                        .unwrap_or(kind.clone());
+                                }),
+                            _ if path.trim_end_matches('/') == "/v2" => Some(b"{}".to_vec()),
+                            _ => None,
+                        };
+                        if let (Some(d), Some(_), "GET") = (&digest, &body, method) {
+                            *c.gets.lock().unwrap().entry(d.clone()).or_default() += 1;
+                            let now = c.active.fetch_add(1, Ordering::SeqCst) + 1;
+                            c.peak.fetch_max(now, Ordering::SeqCst);
+                            std::thread::sleep(delay);
+                            c.active.fetch_sub(1, Ordering::SeqCst);
+                        }
+                        let (status, body) = match body {
+                            Some(body) => ("200 OK", body),
+                            None => ("404 Not Found", Vec::new()),
+                        };
+                        let _ = write!(
+                            stream,
+                            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: {kind}\r\nDocker-Content-Digest: sha256:{}\r\nConnection: close\r\n\r\n",
+                            body.len(),
+                            hash(&body)
+                        );
+                        if method != "HEAD" {
+                            let _ = stream.write_all(&body);
+                        }
+                    });
+                }
+            });
+            Self {
+                host,
+                counters,
+                blobs,
+            }
+        }
+
+        /// Serve `data` and return its descriptor.
+        pub fn blob(&self, media: &str, data: &[u8]) -> Descriptor {
+            let d = Descriptor {
+                media_type: media.into(),
+                digest: format!("sha256:{}", hash(data)),
+                size: data.len() as u64,
+                extra: Default::default(),
+            };
+            self.blobs
+                .lock()
+                .unwrap()
+                .insert(d.digest.clone(), data.to_vec());
+            d
+        }
+
+        /// Serve a manifest by tag and by digest.
+        pub fn manifest(&self, tag: &str, body: &Value) -> Descriptor {
+            let data = serde_json::to_vec(body).unwrap();
+            let d = self.blob(MANIFEST, &data);
+            let mut blobs = self.blobs.lock().unwrap();
+            blobs.insert(format!("manifest:{tag}"), data.clone());
+            blobs.insert(format!("manifest:{}", d.digest), data);
+            d
+        }
+
+        pub fn reference(&self) -> oci_client::Reference {
+            crate::registry::reference(&format!("{}/lazy/test:v1", self.host)).unwrap()
+        }
+
+        pub fn downloads(&self) -> usize {
+            self.counters.gets.lock().unwrap().values().sum()
+        }
+
+        pub fn downloads_of(&self, d: &Descriptor) -> usize {
+            self.counters
+                .gets
+                .lock()
+                .unwrap()
+                .get(&d.digest)
+                .copied()
+                .unwrap_or(0)
+        }
+    }
+
+    pub fn gzip_layer(files: &[(&str, &[u8])]) -> (Vec<u8>, String) {
+        let mut tar = tar::Builder::new(Vec::new());
+        for (name, data) in files {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(data.len() as u64);
+            h.set_mode(0o644);
+            h.set_uid(0);
+            h.set_gid(0);
+            h.set_mtime(0);
+            tar.append_data(&mut h, name, *data).unwrap();
+        }
+        let raw = tar.into_inner().unwrap();
+        let diff = format!("sha256:{}", hash(&raw));
+        let mut gz = GzEncoder::new(Vec::new(), Compression::fast());
+        gz.write_all(&raw).unwrap();
+        (gz.finish().unwrap(), diff)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{fixture::Registry, *};
+    use std::time::{Duration, Instant};
+
+    fn store(dir: &Path) -> Store {
+        Store::locked_in(dir, false).unwrap()
+    }
+
+    #[test]
+    fn remote_layers_stay_remote_until_materialized_in_parallel() {
+        let registry = Registry::start(Duration::from_millis(300));
+        let temp = tempfile::tempdir().unwrap();
+        let store = store(temp.path());
+        let reference = registry.reference();
+        let layers: Vec<_> = (0..4u8)
+            .map(|i| registry.blob(&format!("{LAYER}+gzip"), &[i; 4096]))
+            .collect();
+        for d in &layers {
+            store.remote(d, &reference);
+            assert!(store.is_remote(d));
+        }
+        // Registering an origin never downloads anything.
+        assert_eq!(registry.downloads(), 0);
+        let local = store.put(LAYER, b"local").unwrap();
+        let unknown = Descriptor {
+            digest: format!("sha256:{}", "1".repeat(64)),
+            ..local.clone()
+        };
+        let started = Instant::now();
+        store
+            .materialize(layers.iter().chain([&local, &unknown]).chain(&layers))
+            .unwrap();
+        let elapsed = started.elapsed();
+        for d in &layers {
+            assert!(store.has(d).unwrap() && !store.is_remote(d));
+            assert_eq!(registry.downloads_of(d), 1, "one download per blob");
+        }
+        assert_eq!(registry.downloads(), 4);
+        assert!(
+            registry
+                .counters
+                .peak
+                .load(std::sync::atomic::Ordering::SeqCst)
+                >= 2,
+            "layers must download concurrently"
+        );
+        assert!(
+            elapsed < Duration::from_millis(1100),
+            "serial fetch took {elapsed:?}"
+        );
+        assert_eq!(store.fetched(), 4);
+        // Already local: no further request.
+        store.materialize(&layers).unwrap();
+        assert_eq!(registry.downloads(), 4);
+    }
+
+    #[test]
+    fn concurrent_readers_share_one_download() {
+        let registry = Registry::start(Duration::from_millis(200));
+        let temp = tempfile::tempdir().unwrap();
+        let store = store(temp.path());
+        let d = registry.blob(LAYER, &[7; 8192]);
+        store.remote(&d, &registry.reference());
+        std::thread::scope(|scope| {
+            let readers: Vec<_> = (0..4)
+                .map(|_| scope.spawn(|| store.read(&d).unwrap()))
+                .collect();
+            for r in readers {
+                assert_eq!(r.join().unwrap(), vec![7; 8192]);
+            }
+        });
+        store.materialize([&d]).unwrap();
+        assert_eq!(registry.downloads_of(&d), 1);
+    }
+
+    #[test]
+    fn may_hit_reflects_imported_and_local_records() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = store(temp.path());
+        assert!(!store.may_hit());
+        let layer = store.make_layer(None, 0, |_| Ok(())).unwrap();
+        store.remember(&"a".repeat(64), &layer).unwrap();
+        assert!(store.may_hit());
     }
 }

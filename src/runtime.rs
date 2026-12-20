@@ -178,6 +178,27 @@ impl Run {
     }
 }
 
+/// Every layer an execution reads: the root filesystem, then mount seeds.
+pub(crate) fn inputs<'a>(
+    image: &'a Image,
+    runs: &'a [Run],
+) -> impl Iterator<Item = &'a crate::store::Descriptor> {
+    image.layers.iter().chain(
+        runs.iter()
+            .flat_map(|run| &run.mounts)
+            .filter_map(|m| m.seed.as_ref())
+            .flatten(),
+    )
+}
+
+/// Fetch remote layers before a RUN miss. Workers read the store directly and
+/// cannot resolve a lazily referenced registry layer themselves.
+pub(crate) fn materialize(store: &Store, image: &Image, runs: &[Run]) -> Result<()> {
+    store
+        .materialize(inputs(image, runs))
+        .context("fetching layers for RUN")
+}
+
 /// One private mount namespace per active stage worker, including parallel extraction.
 #[derive(Default)]
 pub struct Executor {
@@ -228,6 +249,7 @@ impl Executor {
         retain: bool,
         mut completed: impl FnMut(&mut Image, &Run, Layer) -> Result<()>,
     ) -> Result<()> {
+        materialize(store, image, runs)?;
         if remote::enabled() {
             for run in runs {
                 let _elapsed = crate::timing::start("RUN miss");
@@ -267,7 +289,12 @@ impl Executor {
 
     #[cfg(target_os = "linux")]
     pub fn prepare(&self, store: &Store, image: &Image, base_layers: usize) -> Result<()> {
-        if local_oci() && crate::rootfs::needs_index(store, image)? {
+        // A cached RUN never needs a remote layer. Leave an unindexed remote
+        // layer to the catalog scan, and unpack it only on a RUN miss.
+        if local_oci()
+            && !image.layers.iter().any(|d| store.is_remote(d))
+            && crate::rootfs::needs_index(store, image)?
+        {
             self.prepare_all(store, image, base_layers)?;
         }
         Ok(())
@@ -290,6 +317,7 @@ impl Executor {
 
     #[cfg(target_os = "linux")]
     fn prepare_all(&self, store: &Store, image: &Image, base_layers: usize) -> Result<()> {
+        materialize(store, image, &[])?;
         let mut session = self.session(store)?;
         session.send(&(image, &[] as &[Run], base_layers, false))?;
         session.reply()
@@ -1539,3 +1567,77 @@ mod linux {
 }
 #[cfg(target_os = "linux")]
 pub use linux::worker;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{LAYER, fixture::Registry};
+    use std::time::Duration;
+
+    fn run(seed: Vec<crate::store::Descriptor>) -> Run {
+        let mut mount =
+            crate::mounts::Mount::parse("type=bind,from=deps,target=/deps", "/", 0).unwrap();
+        mount.seed = Some(seed);
+        Run {
+            argv: vec!["true".into()],
+            script: None,
+            env: Default::default(),
+            proxy_env: Default::default(),
+            cwd: "/".into(),
+            user: "root".into(),
+            network: "default".into(),
+            gzip_level: None,
+            mounts: vec![mount],
+            resources: crate::resources::Resources {
+                hosts: String::new(),
+                shm: 0,
+                limits: vec![],
+                cgroups: Default::default(),
+                no_new_privileges: false,
+                insecure: false,
+                seccomp: None,
+                devices: vec![],
+            },
+            inputs: Default::default(),
+            log_vertex: None,
+        }
+    }
+
+    #[test]
+    fn a_run_miss_fetches_root_and_mount_seed_layers_in_parallel() {
+        let registry = Registry::start(Duration::from_millis(300));
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let reference = registry.reference();
+        let layers: Vec<_> = (0..3u8).map(|i| registry.blob(LAYER, &[i; 512])).collect();
+        let seed = registry.blob(LAYER, &[9; 512]);
+        let unrelated = registry.blob(LAYER, &[8; 512]);
+        for d in layers.iter().chain([&seed, &unrelated]) {
+            store.remote(d, &reference);
+        }
+        let mut image = Image::empty(&"linux/amd64".parse().unwrap());
+        for d in &layers {
+            image.append(&Layer {
+                blob: d.clone(),
+                diff_id: d.digest.clone(),
+            });
+        }
+        let runs = [run(vec![seed.clone(), layers[0].clone()])];
+        assert_eq!(inputs(&image, &runs).count(), 5);
+        let started = std::time::Instant::now();
+        materialize(&store, &image, &runs).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(1000));
+        for d in layers.iter().chain([&seed]) {
+            assert_eq!(registry.downloads_of(d), 1);
+            assert!(store.has(d).unwrap());
+        }
+        assert_eq!(registry.downloads_of(&unrelated), 0);
+        assert!(
+            registry
+                .counters
+                .peak
+                .load(std::sync::atomic::Ordering::SeqCst)
+                >= 2
+        );
+    }
+}

@@ -447,6 +447,11 @@ pub fn publish(store: &Store, images: &[Image], opts: &Build) -> Result<()> {
             bundle,
             names: tags,
         };
+        if out.dest.is_some() || load {
+            // A local export reads every layer. Fetch lazily referenced
+            // registry layers in parallel instead of one by one.
+            store.materialize(group.bundle.blobs())?;
+        }
         if let Some(dest) = &out.dest {
             match out.kind.as_str() {
                 "oci" | "docker" => {

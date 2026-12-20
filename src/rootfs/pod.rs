@@ -101,6 +101,28 @@ pub(crate) fn prepare(store: &Store, image: &Image) -> Option<Preparation> {
     Some(Preparation(Some(thread)))
 }
 
+// A preparation started by the first RUN miss. It lives until the solve ends,
+// like the eager one owned by the frontend plan.
+static DEFERRED: Mutex<Option<Preparation>> = Mutex::new(None);
+
+/// Start decoding large layers once a RUN actually misses the cache, so a
+/// fully cached solve never decompresses its base. At most one plan runs.
+pub(crate) fn defer(store: &Store, image: &Image) {
+    if ACTIVE.lock().unwrap().is_some() {
+        return;
+    }
+    let mut slot = DEFERRED.lock().unwrap();
+    if slot.is_none() {
+        *slot = prepare(store, image);
+    }
+}
+
+/// Cancel and join a deferred preparation at the end of a solve.
+pub(crate) fn finish() {
+    let preparation = DEFERRED.lock().unwrap().take();
+    drop(preparation);
+}
+
 impl Plan {
     fn get<'a>(&self, store: &Store, slot: &'a Slot) -> Option<&'a Indexed> {
         slot.data

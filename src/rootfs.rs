@@ -131,10 +131,22 @@ pub(crate) fn index_path(store: &Store, d: &Descriptor) -> Result<PathBuf> {
     Ok(store.root.join("indexes").join(d.snapshot_id()?))
 }
 
+/// A layer has path metadata without a scan: a local index, or a catalog
+/// imported from a trusted registry cache.
+pub(crate) fn indexed(store: &Store, d: &Descriptor) -> Result<bool> {
+    Ok(index_path(store, d)?.try_exists()?
+        || store
+            .steps
+            .catalogs
+            .lock()
+            .unwrap()
+            .contains_key(&d.snapshot_id()?))
+}
+
 #[cfg(target_os = "linux")]
 pub fn needs_index(store: &Store, image: &Image) -> Result<bool> {
     for d in &image.layers {
-        if !index_path(store, d)?.try_exists()? {
+        if !indexed(store, d)? {
             return Ok(true);
         }
     }
@@ -182,8 +194,7 @@ impl Changes {
         {
             return Ok(index);
         }
-        if store.lazy_push
-            && let Some(bytes) = store.steps.catalogs.lock().unwrap().get(&d.snapshot_id()?)
+        if let Some(bytes) = store.steps.catalogs.lock().unwrap().get(&d.snapshot_id()?)
             && let Some(index) = Self::decode(bytes)
         {
             return Ok(index);
@@ -329,7 +340,17 @@ impl Catalog {
             *self = Self::default();
         }
         let _elapsed = crate::timing::start("index layer metadata");
-        for layer in &image.layers[self.layers.len()..] {
+        let pending = &image.layers[self.layers.len()..];
+        // Only a layer without any path metadata is read. Download those in
+        // parallel rather than one by one from the scan below.
+        let mut unindexed = Vec::new();
+        for d in pending {
+            if store.is_remote(d) && !indexed(store, d)? {
+                unindexed.push(d);
+            }
+        }
+        store.materialize(unindexed)?;
+        for layer in pending {
             let changes = Changes::scan(store, layer)?;
             let changes = if image.windows() {
                 changes.windows()
@@ -1040,6 +1061,8 @@ pub fn flattened_in(
     } else {
         mode
     };
+    // Every layer is read in order. Fetch remote ones in parallel first.
+    store.materialize(&image.layers)?;
     for layer in &image.layers {
         extract(store, layer, dir.path(), mode)
             .with_context(|| format!("extracting {}", layer.digest))?;

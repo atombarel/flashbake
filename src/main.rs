@@ -165,11 +165,10 @@ fn run() -> Result<()> {
             store.registry_push = !opts.docker_source
                 && !cli::offline()
                 && (opts.push || opts.exports()?.iter().any(|e| e.push));
-            store.lazy_push = store.registry_push
-                && !dockerfile
-                    .instructions
-                    .iter()
-                    .any(|op| matches!(op, parse_dockerfile::Instruction::Run(_)));
+            // A registry push can reference remote blobs, so every solve with
+            // a push stays lazy. A RUN miss or a local export fetches the
+            // layers it needs (see Store::materialize).
+            store.lazy_push = store.registry_push;
             let ignore = context::Ignore::load(&opts.context, &inputs.file)?;
             let files = context::ContextFiles {
                 root: &opts.context,

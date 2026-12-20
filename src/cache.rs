@@ -38,6 +38,10 @@ impl Steps {
     pub fn lookup(&self, id: &str) -> Option<Layer> {
         self.imports.lock().unwrap().get(id).cloned()
     }
+    /// Whether a registry or layout cache supplied any step record.
+    pub fn imported(&self) -> bool {
+        !self.imports.lock().unwrap().is_empty()
+    }
     fn import(&self, items: Map) {
         self.imports.lock().unwrap().extend(items);
     }
@@ -72,12 +76,17 @@ const CATALOG: &str = "application/vnd.flashbake.catalog.v1+msgpack+gzip";
 const INDEX_LIMIT: u64 = 64 << 20;
 type Catalogs = BTreeMap<String, Vec<u8>>;
 
-fn export_catalog(store: &Store, images: &[Image]) -> Result<Option<Descriptor>> {
+// Final layers come first, so a size limit drops intermediate stages before
+// the layers a downstream COPY over the exported image needs.
+fn export_catalog<'a>(
+    store: &Store,
+    layers: impl IntoIterator<Item = &'a Descriptor>,
+) -> Result<Option<Descriptor>> {
     use std::io::Write;
     let imported = store.steps.catalogs.lock().unwrap();
     let mut indexes = Catalogs::new();
     let mut remaining = INDEX_LIMIT as usize;
-    for d in images.iter().flat_map(|image| &image.layers) {
+    for d in layers {
         let id = d.snapshot_id()?;
         if indexes.contains_key(&id) {
             continue;
@@ -216,14 +225,14 @@ impl Endpoint {
                 ensure!(desc.size <= MAX_METADATA, "oversized cache manifest");
                 fetch(&desc)?;
                 let body: Value = serde_json::from_slice(&store.read(&desc)?)?;
-                read_records(store, &body, None, &fetch)
+                read_records(store, &body, None, false, &fetch)
             }
             Destination::Registry(name) => {
                 if let Some(group) = store.local(name)? {
                     let mut items = Map::new();
                     for image in group.images() {
                         let body: Value = serde_json::from_slice(&store.read(&image.manifest)?)?;
-                        items.extend(read_records(store, &body, None, &|d| {
+                        items.extend(read_records(store, &body, None, false, &|d| {
                             ensure!(store.path(d)?.is_file(), "missing inline cache layer");
                             Ok(())
                         })?);
@@ -267,9 +276,16 @@ impl Endpoint {
             });
             records.insert(id.clone(), Record::new(n, id, layer)?);
         }
-        if store.lazy_push
-            && matches!(self.dest, Destination::Registry(_))
-            && let Some(index) = export_catalog(store, images)?
+        // Path metadata lets the next solve resolve COPY over cached layers,
+        // including RUN output, without downloading or decompressing them.
+        if matches!(self.dest, Destination::Registry(_))
+            && let Some(index) = export_catalog(
+                store,
+                images
+                    .iter()
+                    .flat_map(|image| &image.layers)
+                    .chain(layers.iter()),
+            )?
         {
             layers.push(index);
         }
@@ -288,6 +304,7 @@ impl Endpoint {
             Destination::Layout(objects) => {
                 // Publish the mutable pointer last, so concurrent readers see a
                 // complete old or new generation, including on object stores.
+                store.materialize(bundle.blobs())?;
                 for d in bundle.blobs() {
                     let path = d.path()?;
                     objects.put(path.to_str().unwrap(), &store.path(d)?)?;
@@ -314,6 +331,7 @@ fn from_registry(store: &Store, reference: &oci_client::Reference) -> Result<Map
             store,
             body,
             store.lazy_push.then_some(reference),
+            true,
             &fetch,
         )?);
         Ok(false)
@@ -321,10 +339,13 @@ fn from_registry(store: &Store, reference: &oci_client::Reference) -> Result<Map
     Ok(items)
 }
 
+/// `remote` keeps bound layers in the registry until a consumer needs them.
+/// `catalog` imports the trusted path metadata of a registry cache.
 fn read_records(
     store: &Store,
     body: &Value,
     remote: Option<&oci_client::Reference>,
+    catalog: bool,
     fetch: &impl Fn(&Descriptor) -> Result<()>,
 ) -> Result<Map> {
     ensure!(body["schemaVersion"] == 2, "invalid cache manifest version");
@@ -340,7 +361,7 @@ fn read_records(
         return Ok(Map::new());
     };
     let layers: Vec<Descriptor> = serde_json::from_value(body["layers"].clone())?;
-    if remote.is_some()
+    if catalog
         && config.media_type == CONFIG
         && std::env::var("FLASHBAKE_COPY_STRICT").as_deref() != Ok("1")
         && let Some(d) = layers.iter().find(|d| d.media_type == CATALOG)
@@ -493,5 +514,215 @@ pub fn retain_inline(image: &mut Image) {
                 .is_some_and(|idx| image.config["rootfs"]["diff_ids"][idx as usize] == r["diff_id"])
         });
         image.config[INLINE] = Value::Object(records);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        rootfs::Catalog,
+        store::fixture::{Registry, gzip_layer},
+    };
+    use std::{path::Path, time::Duration};
+
+    fn image(layers: &[(&Descriptor, &str)]) -> Image {
+        let mut image = Image::empty(&"linux/amd64".parse().unwrap());
+        for (d, diff) in layers {
+            image.append(&Layer {
+                blob: (*d).clone(),
+                diff_id: (*diff).into(),
+            });
+        }
+        image
+    }
+
+    fn catalog_bytes(layers: &[(Vec<u8>, &str)]) -> Vec<u8> {
+        // Index the layers in a separate store, as a previous job would have.
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let mut indexes = Catalogs::new();
+        for (data, diff) in layers {
+            let d = store.put(&format!("{}+gzip", store::LAYER), data).unwrap();
+            Catalog::load(&store, &image(&[(&d, diff)])).unwrap();
+            let bytes = std::fs::read(crate::rootfs::index_path(&store, &d).unwrap()).unwrap();
+            indexes.insert(d.snapshot_id().unwrap(), bytes);
+        }
+        let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut gzip, &rmp_serde::to_vec(&indexes).unwrap()).unwrap();
+        gzip.finish().unwrap()
+    }
+
+    struct Fixture {
+        registry: Registry,
+        base: (Descriptor, String),
+        run: (Descriptor, String),
+        ids: [String; 2],
+        reference: String,
+    }
+
+    /// A registry cache with a base layer, a RUN layer, two bound records and
+    /// a catalog for both layers, as exported by a previous push.
+    fn fixture() -> Fixture {
+        let registry = Registry::start(Duration::ZERO);
+        let media = format!("{}+gzip", store::LAYER);
+        let (base, base_diff) = gzip_layer(&[("etc/passwd", b"root:x:0:0::/:/bin/sh\n")]);
+        let (run, run_diff) = gzip_layer(&[("usr/lib/dep.so", &[1; 1024])]);
+        let catalog = catalog_bytes(&[(base.clone(), &base_diff), (run.clone(), &run_diff)]);
+        let base_d = registry.blob(&media, &base);
+        let run_d = registry.blob(&media, &run);
+        let catalog_d = registry.blob(CATALOG, &catalog);
+        let ids = ["1".repeat(64), "2".repeat(64)];
+        let records: Records = [
+            (
+                ids[0].clone(),
+                Record::new(
+                    0,
+                    &ids[0],
+                    &Layer {
+                        blob: base_d.clone(),
+                        diff_id: base_diff.clone(),
+                    },
+                )
+                .unwrap(),
+            ),
+            (
+                ids[1].clone(),
+                Record::new(
+                    1,
+                    &ids[1],
+                    &Layer {
+                        blob: run_d.clone(),
+                        diff_id: run_diff.clone(),
+                    },
+                )
+                .unwrap(),
+            ),
+        ]
+        .into();
+        let config = registry.blob(CONFIG, &serde_json::to_vec(&records).unwrap());
+        registry.manifest(
+            "cache",
+            &json!({"schemaVersion":2,"mediaType":store::MANIFEST,"config":config,
+                "layers":[base_d, run_d, catalog_d]}),
+        );
+        let reference = format!("{}/lazy/test:cache", registry.host);
+        Fixture {
+            registry,
+            base: (base_d, base_diff),
+            run: (run_d, run_diff),
+            ids,
+            reference,
+        }
+    }
+
+    #[test]
+    fn bound_registry_records_and_catalog_never_download_layers() {
+        let f = fixture();
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = Store::locked_in(temp.path(), false).unwrap();
+        store.registry_push = true;
+        store.lazy_push = true;
+        let endpoint =
+            Endpoint::parse(&format!("type=registry,ref={}", f.reference), false).unwrap();
+        let items = endpoint.import(&store).unwrap();
+        assert_eq!(items.len(), 2);
+        store.steps.import(items);
+        // Every RUN hit: records resolve without any layer bytes.
+        for id in &f.ids {
+            assert!(store.cached_step(id).unwrap().is_some());
+        }
+        assert!(store.cached_step(&"3".repeat(64)).unwrap().is_none());
+        assert_eq!(f.registry.downloads_of(&f.base.0), 0);
+        assert_eq!(f.registry.downloads_of(&f.run.0), 0);
+        assert!(store.is_remote(&f.base.0) && store.is_remote(&f.run.0));
+        // A COPY after the cached RUN resolves paths from the imported
+        // catalog, independently of the lazy flag, and reads no layer.
+        store.lazy_push = false;
+        let cached = image(&[(&f.base.0, &f.base.1), (&f.run.0, &f.run.1)]);
+        let catalog = Catalog::load(&store, &cached).unwrap();
+        assert!(catalog.exists(Path::new("usr/lib/dep.so")));
+        assert!(catalog.is_dir(Path::new("usr/lib")));
+        assert_eq!(f.registry.downloads_of(&f.base.0), 0);
+        assert_eq!(f.registry.downloads_of(&f.run.0), 0);
+        // A RUN miss over that image fetches both layers exactly once.
+        crate::runtime::materialize(&store, &cached, &[]).unwrap();
+        assert_eq!(f.registry.downloads_of(&f.base.0), 1);
+        assert_eq!(f.registry.downloads_of(&f.run.0), 1);
+        assert_eq!(store.fetched(), 2);
+    }
+
+    #[test]
+    fn a_cache_miss_does_not_download_invalidated_layers() {
+        let f = fixture();
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = Store::locked_in(temp.path(), false).unwrap();
+        store.registry_push = true;
+        store.lazy_push = true;
+        let endpoint = Endpoint::parse(&f.reference, false).unwrap();
+        store.steps.import(endpoint.import(&store).unwrap());
+        // The base record hits, the dependency record is invalidated.
+        assert!(store.cached_step(&f.ids[0]).unwrap().is_some());
+        assert!(store.cached_step(&"4".repeat(64)).unwrap().is_none());
+        // The new RUN materializes only its actual input, the base.
+        let input = image(&[(&f.base.0, &f.base.1)]);
+        crate::runtime::materialize(&store, &input, &[]).unwrap();
+        assert_eq!(f.registry.downloads_of(&f.base.0), 1);
+        assert_eq!(f.registry.downloads_of(&f.run.0), 0);
+    }
+
+    #[test]
+    fn eager_import_verifies_layers_and_still_imports_the_catalog() {
+        let f = fixture();
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let endpoint = Endpoint::parse(&f.reference, false).unwrap();
+        assert_eq!(endpoint.import(&store).unwrap().len(), 2);
+        assert_eq!(f.registry.downloads_of(&f.base.0), 1);
+        assert_eq!(f.registry.downloads_of(&f.run.0), 1);
+        let id = f.run.0.snapshot_id().unwrap();
+        assert!(store.steps.catalogs.lock().unwrap().contains_key(&id));
+    }
+
+    #[test]
+    fn exported_catalog_covers_final_and_intermediate_step_layers() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let media = format!("{}+gzip", store::LAYER);
+        let (a, a_diff) = gzip_layer(&[("final", b"1")]);
+        let (b, b_diff) = gzip_layer(&[("builder", b"2")]);
+        let (c, _) = gzip_layer(&[("imported", b"3")]);
+        let a = store.put(&media, &a).unwrap();
+        let b = store.put(&media, &b).unwrap();
+        let c = store.put(&media, &c).unwrap();
+        // Local indexes for the final layer and an intermediate stage layer.
+        Catalog::load(&store, &image(&[(&a, &a_diff)])).unwrap();
+        Catalog::load(&store, &image(&[(&b, &b_diff)])).unwrap();
+        // A catalog imported from the previous job for a layer never scanned.
+        store
+            .steps
+            .catalogs
+            .lock()
+            .unwrap()
+            .insert(c.snapshot_id().unwrap(), b"imported".to_vec());
+        let images = [image(&[(&a, &a_diff)])];
+        let d = export_catalog(
+            &store,
+            images.iter().flat_map(|i| &i.layers).chain([&b, &c, &a]),
+        )
+        .unwrap()
+        .unwrap();
+        let mut raw = Vec::new();
+        flate2::read::GzDecoder::new(store.read(&d).unwrap().as_slice())
+            .read_to_end(&mut raw)
+            .unwrap();
+        let exported: Catalogs = rmp_serde::from_slice(&raw).unwrap();
+        let keys: BTreeSet<_> = exported.keys().cloned().collect();
+        let expected: BTreeSet<_> = [&a, &b, &c]
+            .iter()
+            .map(|d| d.snapshot_id().unwrap())
+            .collect();
+        assert_eq!(keys, expected);
+        assert_eq!(exported[&c.snapshot_id().unwrap()], b"imported");
     }
 }

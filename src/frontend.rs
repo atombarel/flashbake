@@ -429,21 +429,29 @@ impl Builder<'_> {
         {
             named
         } else {
-            let mut store = self.files.store.clone();
-            store.lazy_push = store.registry_push && !runs;
+            let store = self.files.store;
             registry::base(
-                &store,
+                store,
                 name,
                 platform,
                 self.options.pull,
                 cli::offline(),
                 self.options.docker_source,
-                (runs && crate::runtime::local_oci() && platform.os == "linux")
-                    .then_some(&self.executor),
+                self.prefetch(runs, platform).then_some(&self.executor),
             )?
         };
         *pinned = Some(image.clone());
         Ok(image)
+    }
+
+    /// Stream base layers into worker snapshots while they download. That is
+    /// only worth it when a RUN will execute: a lazy push keeps the base remote
+    /// whenever a cache record could still satisfy every RUN.
+    fn prefetch(&self, runs: bool, platform: &Platform) -> bool {
+        let store = self.files.store;
+        runs && crate::runtime::local_oci()
+            && platform.os == "linux"
+            && (!store.lazy_push || self.no_cache || !store.may_hit())
     }
 
     fn build_run(
@@ -1287,7 +1295,8 @@ fn plan<'a, 'src: 'a>(
                 target_os = "linux",
                 any(target_arch = "x86_64", target_arch = "aarch64")
             ))]
-            if runs[i] && preparation.is_none() {
+            if runs[i] && preparation.is_none() && (uncached[i] || !store.may_hit()) {
+                // Otherwise the first RUN miss starts it (rootfs::pod::defer).
                 preparation = crate::rootfs::pod::prepare(store, &stage.image);
             }
             let inherited = &stage.image.config["config"]["OnBuild"];
@@ -1358,6 +1367,20 @@ fn plan<'a, 'src: 'a>(
             any(target_arch = "x86_64", target_arch = "aarch64")
         ))]
         let _preparation = preparation;
+        // A preparation started by the first RUN miss ends with this solve.
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        let _deferred = {
+            struct Deferred;
+            impl Drop for Deferred {
+                fn drop(&mut self) {
+                    crate::rootfs::pod::finish();
+                }
+            }
+            Deferred
+        };
         // Keep a stage on the pod root through its last RUN. Other workers
         // can still resolve inputs and perform COPY before and after that span.
         let pod_turn = std::sync::Mutex::new(());

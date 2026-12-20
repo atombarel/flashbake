@@ -282,6 +282,10 @@ fn check_space(store: &Store, layers: &[crate::store::Descriptor]) -> Result<()>
 
 impl State {
     fn command(&mut self, store: &Store, image: &Image, run: &Run) -> Result<Vec<Item>> {
+        // Only a miss reaches this point. Start the shared decode of large
+        // layers now, then fetch whatever is still remote in parallel.
+        rootfs::pod::defer(store, image);
+        super::materialize(store, image, std::slice::from_ref(run))?;
         let root = Path::new("/");
         let excluded = exclusions(store)?;
         if self.lock.is_none() {
