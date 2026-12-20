@@ -1,4 +1,4 @@
-"""Small, offline-after-pull projects and a reproducible COPY matrix."""
+"""Pinned upstream projects, local fixtures and an opt-in COPY matrix."""
 
 from dataclasses import dataclass
 from itertools import product

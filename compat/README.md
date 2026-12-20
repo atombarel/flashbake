@@ -1,7 +1,9 @@
 # Dockerfile compatibility
 
+[Open the live report](https://atombarel.github.io/flashbake/).
+
 This suite compares Docker Buildx (BuildKit) and the native Flashbake engine directly.
-It needs Python 3.11+, Docker with Buildx, and a release build of Flashbake. Use a
+It needs Python 3.12+ and curl, Docker with Buildx, and a release build of Flashbake. Use a
 disposable Linux worker with crun, uidmap and working user namespaces for RUN.
 On macOS, the COPY matrix and scratch cases run locally with Docker. RUN needs
 a Linux worker. Only run trusted fixtures. A test builds images and runs code.
@@ -11,7 +13,8 @@ cargo build --locked --release
 python3 -m unittest discover -s compat
 python3 compat/run.py --list
 python3 compat/run.py --quick
-python3 compat/run.py --suite compiled
+python3 compat/run.py --suite projects
+python3 compat/run.py --case petclinic --case redis
 python3 compat/run.py --case copy-link-4-0444-1000 --case stages
 python3 compat/run.py --suite copy --quick --out target/check-copy
 python3 compat/report.py target/check-copy --suite copy --quick --platform linux/arm64
@@ -27,25 +30,54 @@ comparison failed. A BuildKit failure leaves the native result unknown.
 
 | Group | Cases | Focus |
 | --- | ---: | --- |
+| projects | 15 | Pinned upstream applications, libraries and tools |
 | core | 12 | scratch, stages, .dockerignore, archive extraction, heredoc, symlinks, image configuration, mounts |
 | web | 5 | Go to scratch, npm offline, Node and Python |
 | services | 3 | PostgreSQL, Redis and nginx |
 | scripts | 4 | Bun TypeScript, Ruby, PHP and Python bytecode |
 | compiled | 2 | Rust Cargo cache mount and static C++ |
 | managed | 2 | Java JAR and .NET publish |
-| copy | 500 | 5 source forms × 5 destinations × 5 modes × 4 ownership options |
+| copy (opt-in) | 500 | 5 source forms × 5 destinations × 5 modes × 4 ownership options |
 
-These are 20 small application and feature fixtures, 8 focused scratch cases
-and 500 generated COPY combinations. They do not measure market-wide
-compatibility. Add a directory under cases and register a Case in catalog.py.
-Include an expected runtime output for executable images. Prefer lockfiles,
-offline builds and deterministic artifacts. New suite names must also be added
-to the workflow matrix. The report detects missing and duplicate results.
+The headline counts unique projects. Each must pass on both platforms. Local
+examples and conformance fixtures have their own score. The 500 generated COPY
+combinations are available with `--suite copy` or an explicit case name and are
+excluded from the default run. No score estimates compatibility across all Dockerfiles.
+
+## Upstream projects
+
+[projects.json](projects.json) records the source revision, archive SHA-256,
+expected output, stack, runtime probe and comparison paths. A single verified
+checkout is shared by the two builders. Archive validation failures appear
+as `source-error`. Update the checksum only after reviewing the upstream change.
+GitHub can regenerate archives, and a tag can move.
+
+- gojq, yq and whoami use their upstream Dockerfiles without edits.
+- Spring PetClinic runs with H2. Vue RealWorld builds with its pinned theme
+  submodule. Both applications and whoami answer HTTP requests on a temporary
+  loopback port.
+- The FastAPI SQLModel example, Flaskr tutorial and Django exercise database
+  operations. Flaskr runs its own tests during the build.
+- Hugo generates a site, ripgrep searches its own sources and fzf filters
+  input. Marked runs unit tests and converts Markdown to HTML.
+- Redis starts over a Unix socket and increments a stored value. Zstandard
+  round-trips its README. Lua executes a sorting program.
+
+The [local recipes](projects/) define the build and verification commands
+for the twelve projects without an upstream recipe in this suite. Some final
+images intentionally start a functional test. They are test artifacts only.
+
+To add a project, register the reviewed archive and test contract in the manifest.
+Set `original` for a repository with a usable root Dockerfile. Otherwise add
+`projects/NAME.Dockerfile`. CI distributes entries in manifest order across
+eight jobs per platform, or four for the quick profile. Keep the heavy builds
+in separate jobs. The report detects missing and duplicate results.
 
 ## What is compared
 
 Both engines use the same local build context, native platform, no step cache,
-no build network and no provenance. Pulls can still use the network. The runner
+and no provenance. Projects use the default build network for dependencies.
+Local fixtures disable the build network. Pulls can still use the network. The runner
 forces FLASHBAKE_ENGINE=native. Docker loads both images under unique temporary
 tags. The runner compares selected image configuration, then exports each
 stopped container and reads its tar stream without extracting it. It compares
@@ -54,8 +86,8 @@ The standard arm64 variant v8 is equivalent to an omitted variant. Timestamps,
 layer boundaries, history, extended attributes and volume contents are outside
 the comparison. Docker export reflects Docker's merged view. Some examples
 scope file checks to application directories to exclude unrelated mutable
-system files. The report records the selected paths. Smoke probes check a
-known output or version on each engine. They do not test service availability.
+system files. The report records the selected paths. The runtime probe checks each image independently.
+Only cases with a port perform live HTTP probes.
 
 Base tags can move. Check the build logs and resolved bases before attributing
 a difference to the builder. Times include image loading, inspection, export
@@ -75,18 +107,15 @@ BUILDX_BUILDER=fb-reference python3 compat/run.py --quick
 docker buildx rm fb-reference
 ```
 
-The workflow builds Flashbake
-once per architecture. Pull requests run 53 cases per architecture including
-a deterministic 25-case COPY sample. Pushes to main run all 528 per architecture,
-splitting COPY into five jobs per architecture. Manual runs offer both profiles.
-There is no schedule, external service or persistent reference store.
+The workflow builds Flashbake once per architecture. Pull requests run four
+projects and 28 fixtures per architecture. Pushes to main run all 15 projects
+and 28 fixtures per architecture. Manual runs offer both profiles.
 
 Open the workflow summary or download **compatibility-report** for index.html
 and results.json. Failed jobs retain logs for five days. A missing shard is a
 failure even if every available case passed. The report still runs after a
 comparison failure.
 
-Optional publishing uses GitHub Pages from GitHub Actions. If this repository
-has no other site, select GitHub Actions as the Pages source and set the
-repository variable COMPAT_PAGES=true. Only pushes to main can publish.
-Publishing replaces the site with the latest report. Logs stay in Actions.
+GitHub Pages publishes the latest main report, including failed comparisons.
+Set the repository variable COMPAT_PAGES to false to suspend publishing.
+Pull requests and manual runs cannot publish. Logs stay in Actions.

@@ -38,6 +38,51 @@ class CompatibilityTests(unittest.TestCase):
             {c.name.split("-")[1] for c in quick}, {"file", "stage", "link", "glob", "tree"}
         )
 
+    def test_project_matrix(self):
+        from upstream import PROJECTS
+
+        for quick, count in [(False, 8), (True, 4)]:
+            selected = select(Namespace(suite="all", quick=quick, case=None, shard=0, shards=1))
+            self.assertFalse(any(c.suite == "copy" for c in selected))
+            expected = [c.name for c in selected if c.suite == "projects"]
+            names = []
+            for i in range(count):
+                part = select(
+                    Namespace(suite="projects", quick=quick, case=None, shard=i, shards=count)
+                )
+                self.assertTrue(part)
+                for c in part:
+                    self.assertTrue(c.paths and c.expected)
+                    self.assertRegex(PROJECTS[c.name]["sha256"], r"^[0-9a-f]{64}$")
+                    names.append(c.name)
+            self.assertCountEqual(names, expected)
+
+    def test_project_must_pass_on_every_architecture(self):
+        rows = [
+            {"name": "redis", "suite": "projects", "platform": "linux/" + arch, "status": state}
+            for arch, state in [("amd64", "pass"), ("arm64", "diff")]
+        ]
+        page, summary = render(rows, "test")
+        self.assertIn("0 / 1 projects", summary)
+        self.assertIn("redis/redis", page)
+        rows[1]["status"] = "pass"
+        self.assertIn("1 / 1 projects", render(rows, "test")[1])
+
+    def test_bad_source_is_rejected_before_extraction(self):
+        from unittest.mock import patch
+
+        from upstream import unpack
+
+        def fake_curl(args, **kwargs):
+            Path(args[-1]).write_bytes(b"not the expected release")
+
+        with (
+            tempfile.TemporaryDirectory() as work,
+            patch("upstream.subprocess.run", fake_curl),
+            self.assertRaisesRegex(ValueError, "checksum mismatch"),
+        ):
+            unpack({"repo": "test/example", "ref": "v1", "sha256": "0" * 64}, Path(work) / "source")
+
     def test_arm_variant(self):
         image = {"Config": {}, "Architecture": "arm64"}
         self.assertEqual(metadata(image), metadata(dict(image, Variant="v8")))

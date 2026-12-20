@@ -163,7 +163,7 @@ Quand Flashbake rencontre une syntaxe qu’il ne prend pas en charge et que Buil
 
 [Image CI versionnée](docs/ci-image.md) · [Authentification cloud](docs/cloud-auth.md) · [Migration depuis Kaniko](docs/kaniko.md) · [Snapshots et exclusions](docs/snapshots.md)
 
-- [Compatibilité Dockerfile](compat/README.md) · Comparaison de BuildKit et Flashbake natif sous Linux amd64 et arm64
+- [Compatibilité Dockerfile](compat/README.md) · [Résultats par projet](https://atombarel.github.io/flashbake/) · Comparaison de BuildKit et Flashbake natif sous Linux amd64 et arm64
 - [Benchmarks](benchmarks/README.fr.md) : tous les résultats, la méthode, les données brutes, les scripts de reproduction
 - [Guide pratique](docs/guide.fr.md) : installation, lien `docker`, image CI, compression, réglages mémoire, tests
 - [Référence du moteur](docs/native.md) : plateformes, registres, contextes, montages, cache partagé, exports
