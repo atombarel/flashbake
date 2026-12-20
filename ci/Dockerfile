@@ -13,5 +13,5 @@ RUN flashbake --version && test -w "$HOME" && command -v crun && command -v unsh
     command -v git && command -v ssh-agent
 LABEL org.opencontainers.image.title="Flashbake" \
       org.opencontainers.image.description="Daemonless native OCI builder for Linux amd64" \
-      org.opencontainers.image.version="0.1.0"
+      org.opencontainers.image.version="0.1.1"
 CMD ["flashbake", "--help"]

@@ -11,7 +11,7 @@ Flashbake reads a Dockerfile, executes it and pushes a standard OCI image to any
 - **Compatible.** Multi-stage builds, `RUN --mount`, `COPY --link`, heredocs, build arguments and the flags of `docker build`. It even answers to the name `docker`.
 - **Standard.** Registry push, OCI and Docker archives, multi-platform indexes, registry cache, SBOM and provenance.
 
-> **Status:** 0.1.0, experimental. Tested on Linux amd64 and arm64. On macOS, Flashbake builds Dockerfiles that have no `RUN`.
+> **Status:** 0.1.1, experimental. Tested on Linux amd64 and arm64. On macOS, Flashbake builds Dockerfiles that have no `RUN`.
 
 ## Benchmarks
 
@@ -40,7 +40,7 @@ export PATH="$HOME/.local/bin:$PATH"
 flashbake --version
 ```
 
-To pin a version, replace `latest/download` with `download/v0.1.0`. You can also download the [binaries and checksums](https://github.com/atombarel/flashbake/releases/latest) separately. On macOS, Dockerfiles with `RUN` require a Linux worker.
+To pin a version, replace `latest/download` with `download/v0.1.1`. You can also download the [binaries and checksums](https://github.com/atombarel/flashbake/releases/latest) separately. On macOS, Dockerfiles with `RUN` require a Linux worker.
 
 ```sh
 git clone https://github.com/atombarel/flashbake.git
@@ -56,7 +56,7 @@ The [example](examples/hello/Dockerfile) has no `RUN`, so it works on Linux and 
 
 ## Kubernetes CI without a privileged pod
 
-This replaces a Docker-in-Docker service or a Kaniko job. Set `FLASHBAKE_CI_IMAGE` to `ghcr.io/atombarel/flashbake:0.1.0-ci`. The GitLab job then needs no service, no socket and no special runner setting.
+This replaces a Docker-in-Docker service or a Kaniko job. Set `FLASHBAKE_CI_IMAGE` to `ghcr.io/atombarel/flashbake:0.1.1-ci`. The GitLab job then needs no service, no socket and no special runner setting.
 
 ```yaml
 build-image:
@@ -153,7 +153,7 @@ When Flashbake meets syntax it does not support and BuildKit is installed, it ha
 
 ## Limits
 
-- **Experimental.** Version 0.1.0 targets trusted, single-user environments.
+- **Experimental.** Version 0.1.1 targets trusted, single-user environments.
 - **In-place runtime.** One platform per job. No CPU or memory limit per `RUN`: `--memory`, `--cpus` and `--device` are refused, and the limits of the container apply. `RUN` instructions of different stages run one after the other. `RUN --mount` is emulated: a cache mount is a directory moved in and out, a bind mount is a copy.
 - **macOS and Windows.** macOS is a development host only: `RUN` needs Linux. Flashbake writes the layers of Windows images but cannot run their commands.
 - **Not bit-identical to BuildKit.** Image content is equivalent, but digests, history and timestamps differ. Flashbake has its own cache keys and cannot read a BuildKit cache.

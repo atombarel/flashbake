@@ -11,5 +11,5 @@ trap 'rm -rf "$ctx"' EXIT
 install -m 0755 "$bin" "$ctx/flashbake"
 cp ci/Dockerfile "$ctx/Dockerfile"
 FLASHBAKE_ENGINE=native "$bin" build --platform linux/amd64 --provenance=false \
-    -t flashbake-builder:0.1.0 -o "type=docker,dest=$out" "$ctx"
+    -t flashbake-builder:0.1.1 -o "type=docker,dest=$out" "$ctx"
 sha256sum "$out"
