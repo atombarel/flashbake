@@ -1,4 +1,6 @@
 //! Registry policy is host-scoped, including credentials, TLS and mirror use.
+mod cloud_auth;
+
 use anyhow::{Context, Result, ensure};
 use docker_credential::{DockerCredential, get_credential};
 use oci_client::{
@@ -176,6 +178,17 @@ pub fn is_transient(err: &anyhow::Error) -> bool {
     transient(err)
 }
 
+fn resolve_auth(
+    docker: Option<DockerCredential>,
+    fallback: impl FnOnce() -> Result<RegistryAuth>,
+) -> Result<RegistryAuth> {
+    match docker {
+        Some(DockerCredential::UsernamePassword(user, pass)) => Ok(RegistryAuth::Basic(user, pass)),
+        Some(DockerCredential::IdentityToken(token)) => Ok(RegistryAuth::Bearer(token)),
+        None => fallback(),
+    }
+}
+
 impl Registry {
     pub fn retry<T>(&self, mut operation: impl FnMut() -> Result<T>) -> Result<T> {
         for attempt in 0..self.retries {
@@ -196,11 +209,6 @@ impl Registry {
         } else {
             host
         };
-        let auth = match get_credential(server) {
-            Ok(DockerCredential::UsernamePassword(user, pass)) => RegistryAuth::Basic(user, pass),
-            Ok(DockerCredential::IdentityToken(token)) => RegistryAuth::Bearer(token),
-            Err(_) => RegistryAuth::Anonymous,
-        };
         let settings = settings(host)?;
         let (roots, identity) = certificates(host, &settings)?;
         let local = matches!(host.split(':').next(), Some("localhost" | "127.0.0.1"))
@@ -211,6 +219,9 @@ impl Registry {
             !plain || identity.is_none(),
             "cannot use client TLS certificates over HTTP"
         );
+        let auth = resolve_auth(get_credential(server).ok(), || {
+            cloud_auth::resolve(host, !plain && !settings.insecure)
+        })?;
         let config = ClientConfig {
             protocol: if plain {
                 ClientProtocol::Http
