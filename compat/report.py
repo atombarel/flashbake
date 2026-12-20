@@ -70,36 +70,29 @@ def render(rows, revision):
             return f"{value:.1f}s"
         return f"{int(value // 60)}m {int(value % 60):02d}s"
 
-    def timings(name):
-        """Mean BuildKit and native seconds over platforms that recorded both."""
-        pairs = [
-            (s["buildkit"], s["native"])
+    def ratio(name):
+        """Mean BuildKit ÷ native time over platforms that recorded both."""
+        values = [
+            s["buildkit"] / s["native"]
             for r in groups[name].values()
             if (s := r.get("seconds")) and s.get("buildkit") and s.get("native")
         ]
-        if not pairs:
-            return None
-        return tuple(sum(v) / len(pairs) for v in zip(*pairs))
+        return sum(values) / len(values) if values else None
 
-    def bars(buildkit, native, full=False):
-        top = max(buildkit, native)
-        lines = []
-        for cls, key, value in (("n", "native", native), ("b", "BuildKit", buildkit)):
-            width = f"{100 * value / top:.1f}%"
-            if full:
-                lines.append(
-                    f'<div class="{cls}"><b>{key}</b><span style="width:{width}"></span><i>{duration(value)}</i></div>'
-                )
-            else:
-                lines.append(
-                    f'<div class="{cls}" title="{key} {duration(value)}"><span style="width:{width}"></span>{duration(value)}</div>'
-                )
-        return '<div class="timing">' + "".join(lines) + "</div>"
-
-    def pill(state, platform=""):
+    def status(state):
         style = "ok" if state == "pass" else "bad"
-        arch = f'<span class="arch">{e(platform.split("/")[-1])}</span>' if platform else ""
-        return f'<span class="pill {style}">{arch}{e(state)}</span>'
+        return f'<span class="st {style}">{e(state)}</span>'
+
+    def cell(row):
+        seconds = row.get("seconds") or {}
+        time = ""
+        if seconds.get("native"):
+            time = f'<span class="t">{duration(seconds["native"])}'
+            if seconds.get("buildkit"):
+                time += f" <i>/ {duration(seconds['buildkit'])}</i>"
+            time += "</span>"
+        arch = e(row["platform"].split("/")[-1])
+        return f'<span class="arch"><em>{arch}</em>{status(row["status"])}{time}</span>'
 
     def entry(name):
         project = PROJECTS.get(name)
@@ -121,147 +114,99 @@ def render(rows, revision):
             )
             kind = "Upstream Dockerfile" if project["original"] else "Flashbake recipe"
             body = (
-                f"<p>{e(project['check'])}</p>"
-                f'<p class="links"><a href="{source}">{e(project["repo"])} @ <code>{e(rev[:10])}</code></a>'
-                f'<a href="{recipe}">{kind} ↗</a></p>'
+                f'<p class="check">{e(project["check"])}</p>'
+                f'<p class="links"><a href="{source}">{e(project["repo"])}@{e(rev[:10])}</a>'
+                f'<a href="{recipe}">{kind}</a></p>'
             )
-        cards = ""
-        pills = ""
+        blocks = ""
         for p in platforms:
             row = groups[name][p]
-            state = row["status"]
-            pills += pill(state, p)
-            card = f"<h4>{e(p)}{pill(state)}</h4>"
+            facts = [("Status", status(row["status"]))]
             seconds = row.get("seconds") or {}
-            if seconds.get("buildkit") and seconds.get("native"):
-                card += bars(seconds["buildkit"], seconds["native"], full=True)
-            elif seconds:
-                card += (
-                    "<p>"
-                    + " · ".join(
-                        f"{key} {duration(seconds[key])}"
-                        for key in ("buildkit", "native")
-                        if key in seconds
-                    )
-                    + "</p>"
-                )
-            facts = []
+            for key, title in (("native", "Native"), ("buildkit", "BuildKit")):
+                if seconds.get(key):
+                    facts.append((title, duration(seconds[key])))
             if "runtime" in row:
                 facts.append(("Runtime probe", "ran" if row["runtime"] else "not applicable"))
             if row.get("files"):
-                facts.append(("Entries", f"{row['files']:,} compared"))
+                facts.append(("Entries compared", f"{row['files']:,}"))
             if row.get("paths"):
                 facts.append(("Scope", " ".join(f"<code>{e(x)}</code>" for x in row["paths"])))
             if "changes" in row or row.get("sample"):
-                changes = row.get("changes", len(row.get("sample", [])))
-                facts.append(("Differences", str(changes)))
+                facts.append(("Differences", str(row.get("changes", len(row.get("sample", []))))))
             if row.get("sample"):
                 facts.append(("Sample", " ".join(f"<code>{e(x)}</code>" for x in row["sample"])))
-            if facts:
-                card += "<dl>" + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in facts) + "</dl>"
-            if state == "missing":
-                card += '<p class="none">No result was recorded. The runner stopped before this case finished.</p>'
+            if row["status"] == "missing":
+                facts.append(("Note", "No result recorded. The runner stopped before this case."))
+            block = f"<h4>{e(p)}</h4><dl>"
+            block += "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in facts) + "</dl>"
             if row.get("error"):
-                card += "<pre>" + e(row["error"]) + "</pre>"
-            cards += f'<div class="plat">{card}</div>'
-        body += f'<div class="plats">{cards}</div>'
+                block += "<pre>" + e(row["error"]) + "</pre>"
+            blocks += f"<div>{block}</div>"
+        body += f'<div class="plats">{blocks}</div>'
         sub = e(project["stack"] if project else first["suite"])
-        times = timings(name)
-        if times:
-            buildkit, native = times
-            ratio = buildkit / native
-            timing = bars(buildkit, native)
-            speed = f'<span class="x{"" if ratio >= 1 else " slow"}" title="BuildKit time ÷ native time">{ratio:.1f}×</span>'
-            data = f' data-speed="{ratio:.3f}" data-time="{native:.2f}"'
+        speed = ratio(name)
+        if speed:
+            data = f' data-speed="{speed:.3f}"'
+            speed_cell = f'<span class="x" title="BuildKit time ÷ native time">{speed:.1f}×</span>'
         else:
-            timing, speed, data = '<div class="timing"></div>', '<span class="x none">—</span>', ""
-        anchor = "case-" + e(name)
+            data, speed_cell = "", '<span class="x">–</span>'
+        native = [
+            r["seconds"]["native"]
+            for r in groups[name].values()
+            if r.get("seconds", {}).get("native")
+        ]
+        if native:
+            data += f' data-time="{max(native):.2f}"'
+        cells = "".join(cell(groups[name][p]) for p in platforms)
         return (
-            f'<details id="{anchor}" data-case="{e(name)}" data-pass="{int(passed(name))}" '
+            f'<details id="case-{e(name)}" data-case="{e(name)}" data-pass="{int(passed(name))}" '
             f'data-label="{label.lower()}" data-search="{e(" ".join(search).lower())}"{data}>'
-            f'<summary><span class="name"><span><strong>{label}</strong><small>{sub}</small></span></span>'
-            f'<span class="plist">{pills}</span>{timing}{speed}</summary>'
+            f'<summary><span class="name"><strong>{label}</strong><small>{sub}</small></span>'
+            f"{cells}{speed_cell}</summary>"
             f'<div class="body">{body}</div></details>'
         )
 
-    def section(key, title, blurb, names):
+    def section(key, title, names):
         if not names:
             return ""
         ok = sum(map(passed, names))
+        state = "ok" if ok == len(names) else "bad"
         header = (
-            '<div class="cols"><span>Case</span>'
+            '<div class="cols"><span>Name</span>'
             + "".join(f"<span>{e(p)}</span>" for p in platforms)
-            + '<span class="t">Native · BuildKit</span><span class="r">Speed</span></div>'
+            + '<span class="r">Speed</span></div>'
         )
         rows = "".join(entry(n) for n in sorted(names, key=lambda n: (passed(n), n)))
         return (
-            f'<section class="group" id="{key}"><header><h2>{title}</h2>'
-            f'<span class="tally">{ok} / {len(names)} passing</span><p>{blurb}</p></header>'
-            f'<div class="table">{header}{rows}</div></section>'
+            f'<section class="group" id="{key}"><h2>{title}'
+            f'<span class="{state}">{ok}/{len(names)}</span></h2>'
+            f'<div class="list">{header}{rows}</div></section>'
         )
 
-    def stat(key, label, names, note):
+    def stat(key, label, names):
         ok = sum(map(passed, names))
-        pct = 100 * ok / len(names) if names else 0
-        full = " full" if ok == len(names) else ""
-        return (
-            f'<a class="stat" href="#{key}"><div class="k">{label}</div>'
-            f'<div class="v">{ok}<small> / {len(names)}</small></div>'
-            f'<div class="meter{full}"><b style="width:{pct:.1f}%"></b></div>'
-            f'<div class="note" style="margin-top:10px">{note}</div></a>'
-        )
+        state = "ok" if ok == len(names) else "bad"
+        return f'<a href="#{key}"><b class="{state}">{ok}<i>/{len(names)}</i></b>{label}</a>'
 
-    measured = [t for n in groups if (t := timings(n))]
-    total_bk = sum(t[0] for t in measured)
-    total_native = sum(t[1] for t in measured)
-    stats = [
-        stat("official", "Official images", official, "Upstream Docker Official Image recipes"),
-        stat("projects", "Projects", projects, "Pinned open-source applications"),
-        stat("checks", "Fixture tests", checks, "Focused Dockerfile features"),
-    ]
-    if measured and total_native:
-        top = max(total_bk, total_native)
-        stats.append(
-            '<div class="stat speed"><div class="k">Build time</div>'
-            f'<div class="v">{total_bk / total_native:.1f}×<small> vs BuildKit</small></div>'
-            '<div class="race">'
-            f'<div class="n"><b>native</b><span style="width:{100 * total_native / top:.1f}%"></span>{duration(total_native)}</div>'
-            f'<div><b>BuildKit</b><span style="width:{100 * total_bk / top:.1f}%"></span>{duration(total_bk)}</div>'
-            "</div></div>"
-        )
+    speeds = [r for n in groups if (r := ratio(n))]
     failing = sum(not passed(n) for n in groups)
-    cases = len(groups)
+    stats = [
+        stat("official", "Official images", official),
+        stat("projects", "Projects", projects),
+        stat("checks", "Fixture tests", checks),
+    ]
+    if speeds:
+        median = sorted(speeds)[len(speeds) // 2]
+        stats.append(f"<span><b>{median:.1f}×</b>Median speed-up</span>")
     if failing:
-        verdict = (
-            f'<div class="verdict bad"><div class="big">{failing}<small> / {cases}</small></div>'
-            f'<p><span class="dot"></span><strong>{failing} case{"s" if failing != 1 else ""} not matching.</strong> '
-            f'<a href="?only=failing" data-show-failing>Show failures</a> to see the differences and errors.</p></div>'
-        )
+        verdict = f'<span class="bad">{failing} of {len(groups)} cases failing</span>'
     else:
-        verdict = (
-            f'<div class="verdict ok"><div class="big">{cases}<small> / {cases}</small></div>'
-            f'<p><span class="dot"></span><strong>Every case matches</strong> on {len(platforms)} '
-            f"architecture{'s' if len(platforms) != 1 else ''} — {len(rows)} comparisons in total.</p></div>"
-        )
+        verdict = f'<span class="ok">All {len(groups)} cases pass</span>'
     sections = (
-        section(
-            "official",
-            "Official image recipes",
-            "Unmodified Dockerfiles from upstream image repositories.",
-            official,
-        )
-        + section(
-            "projects",
-            "Open-source projects",
-            "Real applications built from pinned sources, then started and probed.",
-            projects,
-        )
-        + section(
-            "checks",
-            "Focused tests and examples",
-            "Small fixtures that isolate one Dockerfile feature each.",
-            checks,
-        )
+        section("official", "Official image recipes", official)
+        + section("projects", "Open-source projects", projects)
+        + section("checks", "Focused tests and examples", checks)
     )
     generated = datetime.datetime.now(datetime.UTC).strftime("%d %b %Y, %H:%M UTC")
 
@@ -273,7 +218,7 @@ def render(rows, revision):
         "GENERATED": generated,
         "VERDICT": verdict,
         "STATS": "".join(stats),
-        "TOTAL": str(cases),
+        "TOTAL": str(len(groups)),
         "FAILING": str(failing),
         "ARCH": str(len(platforms)),
         "GROUPS": sections,
