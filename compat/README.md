@@ -63,7 +63,19 @@ and cleanup. Use the separate benchmarks for performance measurements.
 
 ## GitHub Actions
 
-The workflow uses standard Ubuntu x64 and ARM64 runners. It builds Flashbake
+The workflow uses standard Ubuntu x64 and ARM64 runners. It pins the
+multi-platform BuildKit 0.33.1 image by digest. Older frontends such as 0.20.2
+handle modes on newly created COPY parents differently. To reproduce the CI
+reference locally, use a dedicated builder for the duration of a run.
+
+```sh
+docker buildx create --name fb-reference --driver docker-container \
+  --driver-opt image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+BUILDX_BUILDER=fb-reference python3 compat/run.py --quick
+docker buildx rm fb-reference
+```
+
+The workflow builds Flashbake
 once per architecture. Pull requests run 53 cases per architecture including
 a deterministic 25-case COPY sample. Pushes to main run all 528 per architecture,
 splitting COPY into five jobs per architecture. Manual runs offer both profiles.
