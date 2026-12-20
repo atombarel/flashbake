@@ -581,7 +581,10 @@ impl Copy {
             .owner
             .as_ref()
             .is_some_and(|s| s.split(':').any(|v| v.parse::<u32>().is_err()));
-        let catalog = if !self.link || named {
+        // With --link, BuildKit preserves existing ancestor modes/owners
+        // when --chmod is set. --chown alone still builds a detached tree.
+        let preserve_dirs = self.mode.is_some() && self.dest.trim_matches('/').contains('/');
+        let catalog = if !self.link || named || preserve_dirs {
             cache.update(store, image)?;
             &*cache
         } else {
@@ -590,7 +593,7 @@ impl Copy {
         let (uid, gid, _) = catalog.owner(self.owner.as_deref().unwrap_or(""), true)?;
         let view = if self.link { empty } else { catalog };
         let dest = view.destination(&self.dest)?;
-        Ok((view, dest, uid, gid))
+        Ok((if preserve_dirs { catalog } else { view }, dest, uid, gid))
     }
 
     /// Stream one exact artifact directly into the destination tar. No
@@ -621,11 +624,11 @@ impl Copy {
             let _elapsed = crate::timing::start("stream stage file");
             let empty = Catalog::default();
             let (view, mut target, uid, gid) = self.destination(store, image, cache, &empty)?;
-            if self.dest.ends_with('/') || view.is_dir(&target) {
+            if self.dest.ends_with('/') || (!self.link && view.is_dir(&target)) {
                 target.push(name);
             }
             let mut parents = BTreeMap::new();
-            add_parents(&mut parents, view, &target, uid, gid)?;
+            add_parents(&mut parents, view, &target, uid, gid, self)?;
             let mut h = tar::Header::new_gnu();
             let (target_uid, target_gid) = if self.owner.is_some() {
                 (uid, gid)
@@ -676,6 +679,7 @@ fn add_parents(
     path: &Path,
     uid: u32,
     gid: u32,
+    spec: &Copy,
 ) -> Result<()> {
     ensure!(
         !path
@@ -688,11 +692,16 @@ fn add_parents(
             break;
         }
         ensure!(
-            !view.exists(parent),
+            spec.link || !view.exists(parent),
             "COPY cannot create a directory over {}",
             parent.display()
         );
-        items.insert(parent.to_owned(), Item::dir(parent.to_owned(), uid, gid));
+        let mut dir = Item::dir(parent.to_owned(), uid, gid);
+        // BuildKit uses numeric --chmod for newly created ancestors too.
+        if let Some(Mode::Octal(bits)) = &spec.mode {
+            dir.mode = *bits;
+        }
+        items.insert(parent.to_owned(), dir);
     }
     Ok(())
 }
@@ -817,7 +826,7 @@ impl ContextFiles<'_> {
             .then(|| StatCache::open(self, &spec.sources))
             .flatten();
         let items = self.collect_inner(image, cache, spec)?;
-        // COPY --link layers must stay valid on any parent. Windows layers
+        // COPY --link must not deduplicate source entries. Windows layers
         // carry their own metadata files and are never deduplicated.
         let base = (!spec.link && !image.windows()).then_some(cache);
         self.layer_with_cache(
@@ -880,7 +889,8 @@ impl ContextFiles<'_> {
         ensure!(!files.is_empty(), "COPY requires at least one source");
         let empty = Catalog::default();
         let (view, dest, uid, gid) = spec.destination(self.store, image, cache, &empty)?;
-        let as_dir = spec.dest.ends_with('/') || view.is_dir(&dest) || files.len() > 1;
+        let as_dir =
+            spec.dest.ends_with('/') || (!spec.link && view.is_dir(&dest)) || files.len() > 1;
         // The walk itself only reads directories, in layer order. Reading
         // metadata and extended attributes per entry is the expensive part.
         let mut found = Vec::new();
@@ -909,7 +919,7 @@ impl ContextFiles<'_> {
                 let path = if dir {
                     let child = e.path().strip_prefix(&file)?;
                     if child.as_os_str().is_empty() {
-                        if target.as_os_str().is_empty() || view.is_dir(&target) {
+                        if target.as_os_str().is_empty() || (!spec.link && view.is_dir(&target)) {
                             continue;
                         }
                         target.clone()
@@ -990,7 +1000,7 @@ impl ContextFiles<'_> {
         )?;
         let mut items = BTreeMap::new();
         for (f, item) in found.into_iter().zip(read_items) {
-            add_parents(&mut items, view, &f.path, uid, gid)?;
+            add_parents(&mut items, view, &f.path, uid, gid, spec)?;
             items.insert(f.path, item.context("unread COPY entry")?);
         }
         Ok(items)
@@ -1265,6 +1275,29 @@ mod tests {
             names.push(entry.unwrap().path().unwrap().display().to_string());
         }
         names
+    }
+
+    #[test]
+    fn numeric_chmod_applies_only_to_new_copy_parents() {
+        let mut items = BTreeMap::new();
+        items.insert(PathBuf::from("a"), Item::dir("a".into(), 0, 0));
+        add_parents(
+            &mut items,
+            &Catalog::default(),
+            Path::new("a/b/c/file"),
+            42,
+            17,
+            &Copy {
+                mode: Some(Mode::Octal(0o640)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(items[Path::new("a")].mode, 0o755);
+        for path in ["a/b", "a/b/c"] {
+            let item = &items[Path::new(path)];
+            assert_eq!((item.mode, item.uid, item.gid), (0o640, 42, 17));
+        }
     }
 
     #[test]

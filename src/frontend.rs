@@ -839,7 +839,7 @@ impl Builder<'_> {
                     // intermediate stage layer on remote cache export does not
                     // invalidate COPY --from on cache import.
                     let id = key((
-                        "stage-copy-v7",
+                        "stage-copy-v8",
                         source_image.windows(),
                         stage.image.windows(),
                         &source_image.config["rootfs"]["diff_ids"],
