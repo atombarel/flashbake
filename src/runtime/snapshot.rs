@@ -39,61 +39,53 @@ impl Stamp {
     }
 }
 
+// Directories are listed and stat-ed in parallel, but visited in the order
+// of the original sequential walk. That order fixes tar ordering and which
+// path of a hardlinked inode is stored as the file. A skipped directory is
+// never listed, so exact lookups also prune all descendants of mounts, even
+// on pods with many projected volumes.
 fn walk(
     root: &Path,
     excluded: &[PathBuf],
     mut visit: impl FnMut(&Path, &Path, Metadata) -> Result<()>,
 ) -> Result<()> {
-    let mut pending = vec![root.to_path_buf()];
-    // A skipped directory is never enqueued, so exact lookups also prune
-    // all descendants of mounts, even on pods with many projected volumes.
     let protected: HashSet<_> = excluded.iter().map(PathBuf::as_path).collect();
-    let threads = crate::parallel::cores().min(4);
-    while let Some(dir) = pending.pop() {
-        let mut entries = fs::read_dir(dir)?.collect::<std::io::Result<Vec<_>>>()?;
-        entries.sort_by_cached_key(|e| e.file_name());
-        // Preserve tar ordering and hardlink selection while parallelizing
-        // stat on wide directories. Small directories stay on the caller.
-        let mut batch = entries
-            .into_iter()
-            .filter(|e| !protected.contains(e.path().strip_prefix(root).unwrap()))
-            .map(|e| (e, None))
-            .collect::<Vec<_>>();
-        crate::parallel::try_for_each(batch.chunks_mut(1024), threads, |chunk| {
-            for (entry, meta) in chunk {
-                *meta = Some(entry.metadata()?);
+    crate::parallel::walk(
+        root,
+        crate::parallel::cores(),
+        |rel| protected.contains(rel),
+        |path, rel, meta| {
+            if meta.file_type().is_socket() {
+                return Ok(());
             }
-            Ok(())
-        })?;
-        for (entry, meta) in batch {
-            let path = entry.path();
-            let rel = path.strip_prefix(root)?;
-            let meta = meta.unwrap();
-            if !meta.file_type().is_socket() {
-                let directory = meta.is_dir();
-                visit(&path, rel, meta)?;
-                if directory {
-                    pending.push(path);
-                }
-            }
-        }
-    }
-    Ok(())
+            visit(path, rel, meta)
+        },
+    )
 }
 
 #[derive(Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(crate) struct Snapshot {
     paths: HashMap<PathBuf, Stamp>,
 }
 impl Snapshot {
+    #[cfg(test)]
+    pub(crate) fn paths(&self) -> Vec<&Path> {
+        let mut paths: Vec<_> = self.paths.keys().map(PathBuf::as_path).collect();
+        paths.sort_unstable();
+        paths
+    }
     pub(crate) fn record(&mut self, path: &Path, meta: &Metadata) {
         self.paths.insert(path.to_owned(), Stamp::new(meta));
     }
     pub(crate) fn restored(&mut self, path: &Path) -> Result<()> {
+        self.restored_at(Path::new("/"), path)
+    }
+    pub(crate) fn restored_at(&mut self, root: &Path, path: &Path) -> Result<()> {
         // Moving an existing mount target back changes its ctime.
         self.paths.insert(
             path.to_owned(),
-            Stamp::new(&fs::symlink_metadata(Path::new("/").join(path))?),
+            Stamp::new(&fs::symlink_metadata(root.join(path))?),
         );
         Ok(())
     }
@@ -157,5 +149,131 @@ impl Snapshot {
         }
         deleted.extend(items);
         Ok((deleted, next))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::{fs::symlink, net::UnixListener};
+
+    // The walk before listing became parallel. Its order is part of the
+    // layer format: it fixes tar order and the stored path of hardlinks.
+    fn sequential(root: &Path, excluded: &[PathBuf]) -> Vec<PathBuf> {
+        let protected: HashSet<_> = excluded.iter().map(PathBuf::as_path).collect();
+        let mut order = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            let mut entries = fs::read_dir(dir)
+                .unwrap()
+                .collect::<std::io::Result<Vec<_>>>()
+                .unwrap();
+            entries.sort_by_cached_key(|e| e.file_name());
+            for entry in entries {
+                let path = entry.path();
+                let rel = path.strip_prefix(root).unwrap().to_owned();
+                let meta = entry.metadata().unwrap();
+                if protected.contains(rel.as_path()) || meta.file_type().is_socket() {
+                    continue;
+                }
+                if meta.is_dir() {
+                    pending.push(path);
+                }
+                order.push(rel);
+            }
+        }
+        order
+    }
+
+    fn tree() -> tempfile::TempDir {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for dir in [
+            "usr/lib/x",
+            "usr/share/doc",
+            "etc/apt",
+            "job/src",
+            "run/secrets",
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for i in 0..1500 {
+            fs::write(root.join(format!("usr/lib/x/f{i}")), "").unwrap();
+        }
+        fs::write(root.join("etc/apt/sources"), "a").unwrap();
+        fs::write(root.join("run/secrets/token"), "t").unwrap();
+        symlink("../usr", root.join("etc/usr")).unwrap();
+        let _socket = UnixListener::bind(root.join("run/control.sock")).unwrap();
+        temp
+    }
+
+    #[test]
+    fn parallel_walk_keeps_the_sequential_order() {
+        let temp = tree();
+        let excluded = [PathBuf::from("job"), PathBuf::from("run/secrets")];
+        let mut order = Vec::new();
+        walk(temp.path(), &excluded, |_, rel, _| {
+            order.push(rel.to_owned());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(order, sequential(temp.path(), &excluded));
+        assert!(order.contains(&PathBuf::from("run")));
+        assert!(
+            !order
+                .iter()
+                .any(|p| p.starts_with("job") || p.starts_with("run/secrets"))
+        );
+        assert!(!order.contains(&PathBuf::from("run/control.sock")));
+    }
+
+    #[test]
+    fn pod_changes_are_deterministic_and_pick_the_first_visited_hardlink() {
+        let temp = tree();
+        let root = temp.path();
+        let excluded = [PathBuf::from("job")];
+        let before = Snapshot::baseline(root, &excluded).unwrap();
+        fs::remove_dir_all(root.join("usr/share")).unwrap();
+        fs::remove_file(root.join("usr/lib/x/f7")).unwrap();
+        fs::write(root.join("etc/apt/sources"), "changed").unwrap();
+        fs::create_dir(root.join("opt")).unwrap();
+        fs::write(root.join("opt/tool"), "tool").unwrap();
+        fs::hard_link(root.join("opt/tool"), root.join("etc/tool")).unwrap();
+        fs::write(root.join("job/src/ignored"), "").unwrap();
+        let (items, after) = before.pod_changes(root, &excluded).unwrap();
+        let items: Vec<serde_json::Value> = items
+            .iter()
+            .map(|i| serde_json::to_value(i).unwrap())
+            .collect();
+        let paths: Vec<&str> = items.iter().map(|i| i["path"].as_str().unwrap()).collect();
+        // Whiteouts first and sorted, collapsed to the deleted subtree.
+        // Then changes in walk order. The directories that lost or gained
+        // children are unchanged, because a directory stamp has no times.
+        assert_eq!(
+            paths,
+            [
+                "usr/lib/x/.wh.f7",
+                "usr/.wh.share",
+                "opt",
+                "opt/tool",
+                "etc/tool",
+                "etc/apt/sources"
+            ]
+        );
+        // Exactly the reference walk order, which visits /opt before /etc:
+        // subdirectories are popped last name first.
+        let order = sequential(root, &excluded);
+        let changed = order
+            .iter()
+            .filter(|p| paths[2..].contains(&p.to_str().unwrap()))
+            .map(|p| p.to_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(changed, paths[2..]);
+        // The first visited path stores the data. Later links refer to it.
+        assert!(items[3]["source"].get("File").is_some(), "{}", items[3]);
+        assert_eq!(items[4]["source"]["Hardlink"], "opt/tool");
+        // A second scan without changes reports nothing.
+        let (again, _) = after.pod_changes(root, &excluded).unwrap();
+        assert!(again.is_empty());
     }
 }

@@ -954,24 +954,37 @@ fn unpack(
 // An opaque directory or whiteout may cover a mount several levels below it.
 // Never descend through a symlink, including ones from an earlier layer.
 pub(crate) fn remove_filtered(root: &Path, rel: &Path, excluded: &[PathBuf]) -> Result<()> {
-    if excluded.iter().any(|e| rel.starts_with(e)) {
-        return Ok(());
-    }
-    let path = root.join(rel);
-    if !excluded.iter().any(|e| e.starts_with(rel)) {
-        return remove(&path);
-    }
-    match fs::symlink_metadata(&path) {
-        Ok(m) if m.is_dir() => {
-            for child in fs::read_dir(path)? {
-                remove_filtered(root, &rel.join(child?.file_name()), excluded)?;
-            }
+    // Collect every unprotected subtree first. Wiping / then removes all of
+    // them on one pool instead of one large tree at a time.
+    fn collect(
+        root: &Path,
+        rel: &Path,
+        excluded: &[PathBuf],
+        out: &mut Vec<PathBuf>,
+    ) -> Result<()> {
+        if excluded.iter().any(|e| rel.starts_with(e)) {
+            return Ok(());
         }
-        Ok(_) => bail!("non-directory above protected path {}", path.display()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-        Err(e) => return Err(e.into()),
+        let path = root.join(rel);
+        if !excluded.iter().any(|e| e.starts_with(rel)) {
+            out.push(path);
+            return Ok(());
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(m) if m.is_dir() => {
+                for child in fs::read_dir(path)? {
+                    collect(root, &rel.join(child?.file_name()), excluded, out)?;
+                }
+            }
+            Ok(_) => bail!("non-directory above protected path {}", path.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+        Ok(())
     }
-    Ok(())
+    let mut trees = Vec::new();
+    collect(root, rel, excluded, &mut trees)?;
+    crate::parallel::remove_trees(trees, crate::parallel::cores())
 }
 
 #[cfg(all(
@@ -1851,6 +1864,61 @@ mod tests {
         let other = blob('c', crate::store::LAYER);
         alias_index(&store, &other, &blob('d', crate::store::LAYER)).unwrap();
         assert!(!index_path(&store, &blob('d', "")).unwrap().exists());
+    }
+
+    #[test]
+    fn remove_filtered_keeps_protected_paths_and_their_ancestors() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for dir in [
+            "usr/lib/deep",
+            "job/context/src",
+            "var/run/secrets/token",
+            "etc",
+        ] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        for file in [
+            "usr/lib/deep/a",
+            "job/other",
+            "job/context/src/main",
+            "var/log",
+            "etc/hosts",
+        ] {
+            fs::write(root.join(file), "x").unwrap();
+        }
+        std::os::unix::fs::symlink("/", root.join("var/run/escape")).unwrap();
+        let excluded = [
+            PathBuf::from("job/context"),
+            PathBuf::from("var/run/secrets"),
+            PathBuf::from("etc/hosts"),
+        ];
+        remove_filtered(root, Path::new(""), &excluded).unwrap();
+        let mut left: Vec<_> = walkdir::WalkDir::new(root)
+            .min_depth(1)
+            .into_iter()
+            .map(|e| e.unwrap().path().strip_prefix(root).unwrap().to_owned())
+            .collect();
+        left.sort();
+        let expected: Vec<PathBuf> = [
+            "etc",
+            "etc/hosts",
+            "job",
+            "job/context",
+            "job/context/src",
+            "job/context/src/main",
+            "var",
+            "var/run",
+            "var/run/secrets",
+            "var/run/secrets/token",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        assert_eq!(left, expected);
+        // A protected path below a file or symlink is refused.
+        fs::write(root.join("file"), "").unwrap();
+        assert!(remove_filtered(root, Path::new(""), &[PathBuf::from("file/below")]).is_err());
     }
 
     #[test]

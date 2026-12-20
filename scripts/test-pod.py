@@ -65,22 +65,25 @@ with tempfile.TemporaryDirectory() as output:
     assert first["app"][:3] == (1000, 1000, 0o755)
     assert first["app/index.js"][:3] == (1000, 1000, 0o644)
     assert second["app/uid"] == (1000, 1000, 0o644, b"1000\n")
-    # An all-hit solve must leave the running job intact. On the next miss
-    # corrupt seekable input must be rebuilt from the compressed blob.
+    # An all-hit solve must leave the running job intact. Base layers are
+    # streamed into / without spooling raw tars into the store. Corrupt raw
+    # tars left by older versions must be rejected and removed on the next miss.
     logs = job("""
         cp -r /examples/node /flashbake/ctx
         flashbake build /flashbake/ctx
         touch /must-survive
         flashbake build /flashbake/ctx
         test -f /must-survive
-        for layer in /flashbake/store/v2/work/pod-*; do
-            test -f "$layer"
-            echo corrupt >"$layer"
+        ! ls /flashbake/store/v2/work/pod-* 2>/dev/null
+        for blob in /flashbake/store/v2/blobs/sha256/*; do
+            echo corrupt >"/flashbake/store/v2/work/pod-${blob##*/}"
         done
+        planted=$(ls /flashbake/store/v2/work | wc -l)
         echo '// invalidate COPY' >>/flashbake/ctx/index.js
         flashbake build /flashbake/ctx
         test ! -f /must-survive
         test "$(cat /app/uid)" = 1000
+        test "$(ls /flashbake/store/v2/work | wc -l)" -lt "$planted"
     """, output)
     assert logs.count("CACHED RUN") == 2
     assert logs.count("install flattened pod layers") == 2
