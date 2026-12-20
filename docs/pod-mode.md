@@ -94,7 +94,7 @@ Le mode pod efface `/`. Tout ce dont le job a besoin après l’effacement vit d
 /flashbake/.pod-root          marqueur d’activation
 ```
 
-Le [Dockerfile pod](../ci/Dockerfile.pod) est distinct de l’image historique. Depuis un environnement Linux natif avec Rust, CMake et musl-tools, construire et tester ainsi :
+Le [Dockerfile pod](../ci/Dockerfile.pod) est distinct de l’image historique. Depuis un environnement Linux natif avec Rust, CMake, musl-tools, crun et uidmap, construire et tester ainsi :
 
 ```sh
 target="$(uname -m)-unknown-linux-musl"
@@ -102,7 +102,9 @@ rustup target add "$target"
 env "CC_$(echo "$target" | tr - _)=musl-gcc" cargo build --locked --release --target "$target"
 mkdir -p target/pod-image
 cp "target/$target/release/flashbake" target/pod-image/
-docker build -t flashbake:pod -f ci/Dockerfile.pod target/pod-image
+FLASHBAKE_ENGINE=native target/pod-image/flashbake build -f ci/Dockerfile.pod \
+  -t flashbake:pod -o type=docker,dest=target/ci.tar target/pod-image
+docker load -i target/ci.tar
 python3 scripts/test-pod.py flashbake:pod
 ```
 

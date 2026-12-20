@@ -174,13 +174,15 @@ Quand Flashbake rencontre une syntaxe qu’il ne prend pas en charge et que Buil
 # Le binaire, sous Linux ou macOS
 cargo build --release --locked
 
-# Le binaire statique et l'image CI, sous Linux (demande musl-tools)
+# Le binaire statique et l'image CI, sous Linux (demande musl-tools, crun et uidmap)
 target="$(uname -m)-unknown-linux-musl"
 rustup target add "$target"
 env "CC_$(echo "$target" | tr - _)=musl-gcc" cargo build --release --locked --target "$target"
 mkdir -p target/pod-image
 cp "target/$target/release/flashbake" target/pod-image/
-docker build -t flashbake:ci -f ci/Dockerfile.pod target/pod-image
+FLASHBAKE_ENGINE=native target/pod-image/flashbake build -f ci/Dockerfile.pod \
+  -t flashbake:ci -o type=docker,dest=target/ci.tar target/pod-image
+docker load -i target/ci.tar
 
 # Tests
 cargo test --release --locked

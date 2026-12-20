@@ -174,13 +174,15 @@ When Flashbake meets syntax it does not support and BuildKit is installed, it ha
 # The binary, on Linux or macOS
 cargo build --release --locked
 
-# The static binary and the CI image, on Linux (needs musl-tools)
+# The static binary and the CI image, on Linux (needs musl-tools, crun and uidmap)
 target="$(uname -m)-unknown-linux-musl"
 rustup target add "$target"
 env "CC_$(echo "$target" | tr - _)=musl-gcc" cargo build --release --locked --target "$target"
 mkdir -p target/pod-image
 cp "target/$target/release/flashbake" target/pod-image/
-docker build -t flashbake:ci -f ci/Dockerfile.pod target/pod-image
+FLASHBAKE_ENGINE=native target/pod-image/flashbake build -f ci/Dockerfile.pod \
+  -t flashbake:ci -o type=docker,dest=target/ci.tar target/pod-image
+docker load -i target/ci.tar
 
 # Tests
 cargo test --release --locked
