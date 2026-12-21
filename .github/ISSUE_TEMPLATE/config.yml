@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/atombarel/flashbake/security/advisories/new
+    about: Report it privately. Do not open a public issue.
+  - name: Compatibility report
+    url: https://atombarel.github.io/flashbake/
+    about: Check the projects and official images that are already tested.

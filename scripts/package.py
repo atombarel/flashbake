@@ -27,7 +27,17 @@ def sources():
                 and path.name != ".DS_Store"
             ):
                 yield path.relative_to(ROOT)
-    for name in (".gitignore", "Cargo.toml", "Cargo.lock", "README.md", "README.fr.md"):
+    for name in (
+        ".gitignore",
+        "Cargo.toml",
+        "Cargo.lock",
+        "README.md",
+        "README.fr.md",
+        "LICENSE",
+        "NOTICE",
+        "CONTRIBUTING.md",
+        "SECURITY.md",
+    ):
         yield Path(name)
 
 
@@ -42,7 +52,17 @@ def pack(stem, binary=None):
         files = [
             p
             for p in files
-            if p.parts[0] in ("examples", "README.md", "README.fr.md", "benchmarks", "ci", "docs")
+            if p.parts[0]
+            in (
+                "examples",
+                "README.md",
+                "README.fr.md",
+                "LICENSE",
+                "NOTICE",
+                "benchmarks",
+                "ci",
+                "docs",
+            )
             or (p.parts[0] == "scripts" and p.name != "package.py")
         ]
     with (

@@ -1,0 +1,119 @@
+name: Dockerfile incompatibility
+description: A Dockerfile that BuildKit builds and Flashbake fails to build, or builds differently.
+title: "Incompatibility: "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. A small reproduction gets fixed first, and it becomes a case in the [compatibility suite](https://github.com/atombarel/flashbake/blob/main/compat/README.md).
+        Remove secrets, private registry names and internal hostnames. For a security problem, follow [SECURITY.md](https://github.com/atombarel/flashbake/blob/main/SECURITY.md) instead.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What goes wrong?
+      options:
+        - Flashbake fails, BuildKit succeeds
+        - Both succeed, but the image content differs (files, permissions, owners, configuration)
+        - Both succeed, but the image does not run the same
+        - Flashbake refuses an instruction, flag or syntax
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: dockerfile
+    attributes:
+      label: Dockerfile
+      description: The smallest Dockerfile that reproduces the problem. If it needs files from the context, list them below or link a public repository at a fixed commit.
+      render: dockerfile
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Build context
+      description: The files the Dockerfile needs, `.dockerignore` included, or a link to a public repository at a fixed commit.
+      placeholder: |
+        https://github.com/example/app/tree/0123abcd
+        or: a file tree and the content of the small files
+
+  - type: input
+    id: command
+    attributes:
+      label: Flashbake command
+      placeholder: FLASHBAKE_ENGINE=native flashbake build --progress=plain -t test .
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: BuildKit result
+      description: What `docker buildx build` produces with the same Dockerfile and context. For a content difference, show the files or configuration that differ.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Flashbake output
+      description: The full output of the build with `FLASHBAKE_ENGINE=native` and `--progress=plain`. Without `FLASHBAKE_ENGINE=native`, Flashbake can hand unsupported syntax to BuildKit.
+      render: text
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Flashbake version
+      description: Output of `flashbake --version`.
+      placeholder: flashbake 0.1.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime
+      description: See "Runtimes and security" in the README. Choose "No RUN" if the Dockerfile has no `RUN`.
+      options:
+        - Sandboxed (crun)
+        - In place (CI image, FLASHBAKE_RUNTIME=pod)
+        - No RUN
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Host platform
+      options:
+        - Linux amd64
+        - Linux arm64
+        - macOS (no RUN)
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: target-platform
+    attributes:
+      label: Target platform, if different from the host
+      placeholder: linux/arm64 with QEMU
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Distribution and kernel, or the CI system and runner (for example GitLab on Kubernetes, unprivileged pod).
+      placeholder: Ubuntu 24.04, kernel 6.8, GitLab Kubernetes executor
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Other information
+      description: A workaround, the last version that worked, or the upstream project this Dockerfile comes from.

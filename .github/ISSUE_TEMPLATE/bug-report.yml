@@ -1,0 +1,49 @@
+name: Bug report
+description: A crash, wrong output, registry or cache problem that is not tied to a particular Dockerfile instruction.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If a Dockerfile builds with BuildKit and not with Flashbake, use the **Dockerfile incompatibility** form.
+        For a security problem, follow [SECURITY.md](https://github.com/atombarel/flashbake/blob/main/SECURITY.md) instead.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened?
+      description: What you did, what you expected and what happened.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How to reproduce
+      description: Commands, configuration and a minimal Dockerfile if one is needed. Remove credentials and private hostnames.
+      render: sh
+    validations:
+      required: true
+
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The full output with `--progress=plain`.
+      render: text
+
+  - type: input
+    id: version
+    attributes:
+      label: Flashbake version
+      description: Output of `flashbake --version`.
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Host platform, distribution and kernel, runtime (sandboxed or in place), CI system, registry.
+    validations:
+      required: true

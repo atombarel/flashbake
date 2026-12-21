@@ -189,3 +189,11 @@ cargo test --release --locked
 python3 scripts/test-pod.py flashbake:ci   # runtime en place, dans des conteneurs Docker jetables
 ./scripts/test-linux.sh                    # runtime sandbox, sous Linux
 ```
+
+## Contribuer et sécurité
+
+Signalez un Dockerfile que BuildKit construit et pas Flashbake avec le [formulaire d’incompatibilité](https://github.com/atombarel/flashbake/issues/new?template=dockerfile-incompatibility.yml). Lisez [CONTRIBUTING.md](CONTRIBUTING.md) pour compiler, tester et ajouter un cas de compatibilité. Signalez les vulnérabilités en privé, comme le décrit [SECURITY.md](SECURITY.md).
+
+## Licence
+
+Flashbake est distribué sous [licence Apache 2.0](LICENSE). Voir [NOTICE](NOTICE).
