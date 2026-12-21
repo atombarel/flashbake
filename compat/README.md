@@ -99,6 +99,33 @@ Set `original` for a repository with a usable root Dockerfile. Otherwise add
 eight jobs per platform, or four for the quick profile. Keep the heavy builds
 in separate jobs. The report detects missing and duplicate results.
 
+## Runtime profiles
+
+The [crun report](https://atombarel.github.io/flashbake/) and
+[pod report](https://atombarel.github.io/flashbake/pod/) use the same prepared
+context, BuildKit image result and reference probe per case. Each has its own
+score, logs and results.json. Use `--runtime crun` (default), `--runtime pod`
+or `--runtime both`. With both, output is split into crun/ and pod/.
+
+Pod mode runs the static CLI from ci/Dockerfile.pod inside a fresh Docker
+container per case, without privileged mode or a Docker socket. This tests the
+in-place pod executor under Docker defaults. It does not test Kubernetes
+scheduling or admission policies. The workspace is read-only and the only
+writable bind mount is a dedicated export directory. The host loads the image
+archive. Only run trusted builds. Never run the pod executor on the host.
+
+To prepare a local pod image on Linux with musl-tools and cmake installed, run
+
+```sh
+target="$(uname -m)-unknown-linux-musl"
+rustup target add "$target"
+env "CC_${target//-/_}=musl-gcc" cargo build --locked --release --target "$target"
+mkdir -p target/pod-image
+cp "target/$target/release/flashbake" target/pod-image/
+docker buildx build --load -t fb-pod:test -f ci/Dockerfile.pod target/pod-image
+python3 compat/run.py --runtime pod --case official-grafana
+```
+
 ## What is compared
 
 Both engines use the same local build context, native platform, no step cache,
@@ -119,10 +146,26 @@ scope file checks to application directories to exclude unrelated mutable
 system files. The report records the selected paths. The runtime probe checks each image independently.
 Only cases with a port perform live HTTP probes.
 
+For scoped checks we also skip the shared prefix of uncompressed layer digests
+and collect paths from both remaining layer lists. Whiteouts include the
+removed subtree and opaque markers include all descendants. The comparison
+reads final exported entries on both sides, so intermediate files removed
+during a build do not count. The archives still require disk space and a
+sequential scan. Only selected file contents are hashed. If no base layer is
+shared, the selection can cover the entire image.
+
+The report groups extra differences by addition, removal, type, owner/mode,
+link and content. Outside the declared scope, missing or added entries and
+metadata changes directly under standard bin and sbin directories block CI.
+Other extra differences are diagnostic and retained in the logs. Rust toolchain
+component lists are compared in sorted order, including duplicates.
+
 When only regular file contents differ in an official image, a second uncached
 BuildKit build tests reproducibility. A `variable` result means the same paths
-also changed between reference builds. It remains outside the passing score and
-fails the strict check. A missing path, metadata change or configuration
+also changed between reference builds. It remains outside the passing score.
+Only the explicitly listed Redis and Apache HTTP Server binaries can give a
+nonblocking warning, and only after both runtime probes passed and BuildKit
+independently varied on every differing path. This does not prove equivalence. A missing path, metadata change or configuration
 difference always counts as a difference.
 
 Base tags can move. Check the build logs and resolved bases before attributing
