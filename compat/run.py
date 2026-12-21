@@ -181,7 +181,7 @@ def probe_http(tag, token, port, case, log):
     raise ValueError(f"HTTP probe failed: expected {expected!r}")
 
 
-def evaluate(engine, case, context, tmp, log, binary, target, audit=None):
+def evaluate(engine, case, context, tmp, log, binary, target, audit=None, timing=None):
     token = uuid.uuid4().hex
     tag = "fb-compat:" + token
     env = dict(os.environ, FLASHBAKE_ENGINE="native", FLASHBAKE_RUNTIME="crun")
@@ -207,6 +207,13 @@ def evaluate(engine, case, context, tmp, log, binary, target, audit=None):
             f"{context.resolve()}:/flashbake/context:ro",
             "-v",
             f"{exports}:/exports",
+            # BuildKit keeps pulled layers in its worker and crun keeps them in
+            # FLASHBAKE_CACHE. Give the pod the same warm, digest-checked store.
+            *(
+                ["-v", f"{store}:/flashbake/store"]
+                if (store := os.environ.get("POD_STORE"))
+                else []
+            ),
             os.environ.get("POD_IMAGE", "fb-pod:test"),
             "sh",
             "-ec",
@@ -222,10 +229,15 @@ def evaluate(engine, case, context, tmp, log, binary, target, audit=None):
     if pod:
         cleanup.insert(0, ["rm", "-fv", token + "-pod"])
     try:
+        start = time.monotonic()
         command(
             build
             + [
-                "--output=type=docker,dest=/exports/image.tar" if pod else "--load",
+                # An archive destination defaults to gzip. docker load reads
+                # tar directly, like the uncompressed stream of --load.
+                "--output=type=docker,dest=/exports/image.tar,compression=uncompressed"
+                if pod
+                else "--load",
                 "--platform",
                 target,
                 "--provenance=false",
@@ -244,6 +256,11 @@ def evaluate(engine, case, context, tmp, log, binary, target, audit=None):
         )
         if pod:
             command(["docker", "load", "-i", str(exports / "image.tar")], log, 180)
+        if timing is not None:
+            # Build time ends once the image is in the daemon. Export, hashing,
+            # probes and the layer audit are harness work for both builders.
+            timing["build"] = round(time.monotonic() - start, 2)
+        if pod:
             (exports / "image.tar").unlink()
         info = json.loads(command(["docker", "image", "inspect", tag], log))[0]
         built = f"{info.get('Os')}/{info.get('Architecture')}"
@@ -321,6 +338,7 @@ def run(case, opts, runtime="crun", shared=None):
         "paths": case.paths or ["/"],
         "runtime": bool(case.expected),
         "seconds": {},
+        "wall_seconds": {},
     }
     with tempfile.TemporaryDirectory() as work, (opts.out / (case.name + ".log")).open("w") as log:
         tmp = Path(work)
@@ -356,11 +374,14 @@ def run(case, opts, runtime="crun", shared=None):
             if engine == "buildkit" and "reference_failure" in shared:
                 return {**shared["reference_failure"], "builder": runtime}
             if engine in shared:
-                value, seconds = shared[engine]
+                value, seconds, wall = shared[engine]
                 results.append((value[0], value[1].copy()))
-                row["seconds"][engine] = seconds
+                if seconds is not None:
+                    row["seconds"][engine] = seconds
+                row["wall_seconds"][engine] = wall
                 continue
             start = time.monotonic()
+            timing = {}
             try:
                 builder = (
                     ("pod" if runtime == "pod" else "native") if engine == "native" else "buildkit"
@@ -373,7 +394,9 @@ def run(case, opts, runtime="crun", shared=None):
                         "layers": folder / (engine + ".layers.tar"),
                     }
                 results.append(
-                    evaluate(builder, case, context, tmp, log, opts.bin, opts.platform, audit)
+                    evaluate(
+                        builder, case, context, tmp, log, opts.bin, opts.platform, audit, timing
+                    )
                 )
                 if audit and engine == "buildkit":
                     shared["audit"] = audit
@@ -426,9 +449,15 @@ def run(case, opts, runtime="crun", shared=None):
                         shared["reference_failure"] = row
                 return row
             finally:
-                row["seconds"][engine] = round(time.monotonic() - start, 2)
+                if "build" in timing:
+                    row["seconds"][engine] = timing["build"]
+                row["wall_seconds"][engine] = round(time.monotonic() - start, 2)
             if engine != "native":
-                shared[engine] = ((results[-1][0], results[-1][1].copy()), row["seconds"][engine])
+                shared[engine] = (
+                    (results[-1][0], results[-1][1].copy()),
+                    row["seconds"].get(engine),
+                    row["wall_seconds"][engine],
+                )
         if len(results) == 3:
             repeated, repeated_files = results[2]
             variance = {**differences(ref, repeated), **differences(files, repeated_files)}
@@ -521,6 +550,20 @@ def main():
     runtimes = ["crun", "pod"] if opts.runtime == "both" else [opts.runtime]
     failed = False
     with ExitStack() as stack:
+        if "pod" in runtimes and "POD_STORE" not in os.environ:
+            # One store per invocation (one CI shard), like FLASHBAKE_CACHE for crun.
+            volume = "fb-compat-store-" + uuid.uuid4().hex[:12]
+            subprocess.run(
+                ["docker", "volume", "create", volume], check=True, stdout=subprocess.DEVNULL
+            )
+            os.environ["POD_STORE"] = volume
+            stack.callback(
+                subprocess.run,
+                ["docker", "volume", "rm", "-f", volume],
+                check=False,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         reports = {}
         for runtime in runtimes:
             folder = opts.out / runtime if len(runtimes) > 1 else opts.out

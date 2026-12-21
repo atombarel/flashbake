@@ -2,6 +2,7 @@ import io
 import json
 import tarfile
 import tempfile
+import time
 import unittest
 from argparse import Namespace
 from pathlib import Path
@@ -217,6 +218,28 @@ class CompatibilityTests(unittest.TestCase):
             for runtime in ["crun", "pod"]:
                 results = aggregate(root, [case], [opts.platform], runtime)
                 self.assertEqual(results[0]["builder"], runtime)
+
+    def test_seconds_measure_only_the_build(self):
+        from unittest.mock import patch
+
+        from run import run
+
+        def build(*args):
+            args[-1]["build"] = 1.5
+            time.sleep(0.05)
+            return {}, {}
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "Dockerfile").write_text("FROM scratch")
+            opts = Namespace(out=root, platform="linux/amd64", bin="test")
+            with (
+                patch("run.materialize", return_value=root),
+                patch("run.evaluate", side_effect=build),
+            ):
+                row = run(Case("sample", "official"), opts)
+        self.assertEqual(row["seconds"], {"buildkit": 1.5, "native": 1.5})
+        self.assertTrue(all(v >= 0.05 for v in row["wall_seconds"].values()))
 
     def test_variance_gate(self):
         from run import blocking, file_digest
