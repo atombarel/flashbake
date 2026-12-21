@@ -447,6 +447,16 @@ def run(case, opts, runtime="crun", shared=None):
     return row
 
 
+def dispatch_cases(value):
+    if not value:
+        return None
+    names = [name.strip() for name in value.split(",")]
+    known = {c.name for c in cases() if c.suite != "copy"}
+    if set(names) - known:
+        raise argparse.ArgumentTypeError("unknown compatibility case in selection")
+    return list(dict.fromkeys(names))
+
+
 def select(opts):
     selected = [
         c
@@ -471,6 +481,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--suite", default="all")
     parser.add_argument("--case", action="append")
+    parser.add_argument("--cases", type=dispatch_cases)
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--runtime", choices=["crun", "pod", "both"], default="crun")
     parser.add_argument("--groups", action="store_true")
@@ -482,11 +493,18 @@ def main():
     parser.add_argument("--platform", default="linux/" + arch)
     parser.add_argument("--out", type=Path, default=ROOT / "target/compat")
     opts = parser.parse_args()
+    if opts.cases:
+        if opts.case or opts.quick:
+            parser.error("--cases cannot be combined with --quick or --case")
+        opts.case = opts.cases
     if not 0 <= opts.shard < opts.shards:
         parser.error("invalid shard")
     selected = select(opts)
     if not selected or (opts.case and set(opts.case) != {c.name for c in selected}):
         parser.error("unknown case or empty selection")
+    if opts.groups and opts.cases:
+        print(json.dumps(opts.cases))
+        return
     if opts.groups:
         groups = sorted({c.suite for c in selected if c.name not in PROJECTS})
         groups.extend(f"project{i}" for i in range(4 if opts.quick else 8))

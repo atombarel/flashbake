@@ -196,6 +196,10 @@ Traefik, four projects and 29 fixtures per architecture. The full profile runs a
 official recipe runs in a separate job. Start a full run with
 `gh workflow run compatibility.yml --ref main` or append `-f quick=true` for smoke coverage.
 
+To recheck selected fixes on both architectures and runtimes without replacing Pages, run
+`gh workflow run compatibility.yml --ref main -f cases=official-jetty,petclinic,public-nginx`.
+Use names from `python3 compat/run.py --list`. Leave quick disabled for named cases.
+
 Open the workflow summary or download **compatibility-report** for index.html
 and results.json. Failed jobs retain logs for five days. A missing shard is a
 failure even if every available case passed. The report still runs after a

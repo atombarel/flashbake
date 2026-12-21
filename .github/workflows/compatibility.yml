@@ -3,6 +3,10 @@ name: Dockerfile compatibility
 on:
   workflow_dispatch:
     inputs:
+      cases:
+        description: Optional comma-separated case names (full profile only, skips Pages)
+        type: string
+        default: ''
       quick:
         description: Run the smaller smoke matrix
         type: boolean
@@ -16,6 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  CASES: ${{ inputs.cases }}
   PROFILE: ${{ inputs.quick && '--quick' || '' }}
 
 jobs:
@@ -33,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
       - id: matrix
-        run: echo "groups=$(python3 compat/run.py --groups $PROFILE)" >> "$GITHUB_OUTPUT"
+        run: echo "groups=$(python3 compat/run.py --groups --cases "$CASES" $PROFILE)" >> "$GITHUB_OUTPUT"
       - run: python3 -m unittest discover -s compat
       - name: Build static native CLI for both runtimes
         run: |
@@ -92,7 +97,7 @@ jobs:
           FLASHBAKE_CACHE: ${{ runner.temp }}/flashbake
         run: |
           args=(--suite "$GROUP")
-          if [[ "$GROUP" == official-* ]]; then
+          if [[ -n "$CASES" || "$GROUP" == official-* ]]; then
             args=(--case "$GROUP")
           elif [[ "$GROUP" == project* ]]; then
             shards=8
@@ -128,7 +133,7 @@ jobs:
           for runtime in crun pod; do
             dest=target/compat-report
             if [[ "$runtime" == pod ]]; then dest+=/pod; fi
-            python3 compat/report.py results --runtime "$runtime" --out "$dest" --platform linux/amd64 --platform linux/arm64 $PROFILE || status=1
+            python3 compat/report.py results --cases "$CASES" --runtime "$runtime" --out "$dest" --platform linux/amd64 --platform linux/arm64 $PROFILE || status=1
           done
           exit "$status"
       - uses: actions/upload-artifact@v4
@@ -143,14 +148,14 @@ jobs:
         if: always() && !cancelled()
         run: echo "name=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
-        if: always() && github.ref == 'refs/heads/main' && !inputs.quick && vars.COMPAT_PAGES == 'true'
+        if: always() && github.ref == 'refs/heads/main' && !inputs.quick && inputs.cases == '' && vars.COMPAT_PAGES == 'true'
         with:
           name: ${{ steps.bundle.outputs.name }}
           path: target/compat-report
 
   pages:
     needs: report
-    if: always() && !cancelled() && github.ref == 'refs/heads/main' && !inputs.quick && vars.COMPAT_PAGES == 'true'
+    if: always() && !cancelled() && github.ref == 'refs/heads/main' && !inputs.quick && inputs.cases == '' && vars.COMPAT_PAGES == 'true'
     runs-on: ubuntu-24.04
     permissions:
       pages: write

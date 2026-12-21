@@ -29,6 +29,16 @@ class CompatibilityTests(unittest.TestCase):
                 recipes.add(case.dockerfile)
         self.assertEqual(len(recipes), 500)
 
+    def test_dispatch_cases(self):
+        from argparse import ArgumentTypeError
+
+        from run import dispatch_cases
+
+        self.assertIsNone(dispatch_cases(""))
+        self.assertEqual(dispatch_cases("config, petclinic,config"), ["config", "petclinic"])
+        with self.assertRaises(ArgumentTypeError):
+            dispatch_cases("config,typo")
+
     def test_shards(self):
         names = [c.name for c in cases() if c.suite == "copy"]
         distributed = [

@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 
-from run import blocking, select
+from run import blocking, dispatch_cases, select
 
 # Keep in step with the BuildKit image pinned in .github/workflows/compatibility.yml.
 BUILDKIT = "0.33.1"
@@ -280,7 +280,8 @@ if __name__ == "__main__":
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--platform", action="append", required=True)
     parser.add_argument("--suite", default="all")
-    parser.set_defaults(case=None, shard=0, shards=1)
+    parser.add_argument("--cases", dest="case", type=dispatch_cases)
+    parser.set_defaults(shard=0, shards=1)
     args = parser.parse_args()
     rows = aggregate(args.folder, select(args), args.platform, args.runtime)
     page, summary = render(rows, os.getenv("GITHUB_SHA", "local"), args.runtime)
