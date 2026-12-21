@@ -130,7 +130,7 @@ python3 compat/run.py --runtime pod --case official-grafana
 
 Both engines use the same local build context, native platform, no step cache,
 and no provenance. Projects use the default build network for dependencies.
-Local fixtures disable the build network except public-nginx. Its nginx -t opens an IP socket, which pod network isolation forbids. All engines use the default network for this case. Pulls can still use the network. The runner
+Local fixtures disable the build network except public-nginx. Its nginx -t opens an IP socket, which pod network isolation forbids. All engines use the default network and a temporary copy configured for unprivileged port 18080 for this case. Pulls can still use the network. The runner
 forces FLASHBAKE_ENGINE=native. Docker loads both images under unique temporary
 tags. The runner compares selected image configuration, then exports each
 stopped container and reads its tar stream without extracting it. It compares

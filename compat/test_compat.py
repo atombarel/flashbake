@@ -19,7 +19,11 @@ class CompatibilityTests(unittest.TestCase):
             self.assertNotIn(case.name, names)
             names.add(case.name)
             if case.context:
-                self.assertTrue((materialize(case, None) / "Dockerfile").exists())
+                with tempfile.TemporaryDirectory() as work:
+                    context = materialize(case, Path(work))
+                    self.assertTrue((context / "Dockerfile").exists())
+                    if case.name == "public-nginx":
+                        self.assertIn("listen 18080;", (context / "nginx.conf").read_text())
             elif case.suite == "copy":
                 self.assertNotIn(case.dockerfile, recipes)
                 recipes.add(case.dockerfile)

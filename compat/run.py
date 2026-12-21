@@ -157,7 +157,12 @@ def probe_http(tag, token, port, case, log):
         ],
         log,
     )
-    mapped = command(["docker", "port", token, str(port)], log).split(":")[-1]
+    try:
+        mapped = command(["docker", "port", token, str(port)], log).split(":")[-1]
+    except subprocess.CalledProcessError:
+        # A service that exits immediately loses its published port.
+        command(["docker", "logs", "--tail", "60", token], log)
+        raise
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         conn = http.client.HTTPConnection("127.0.0.1", int(mapped), timeout=3)

@@ -1,5 +1,6 @@
 """Pinned upstream projects, local fixtures and an opt-in COPY matrix."""
 
+import shutil
 from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
@@ -140,6 +141,13 @@ CMD ["/probe"]""",
 def materialize(case, path, platform=None):
     if case.suite in ("official", "projects"):
         return prepare(case.name, path, platform)
+    if case.name == "public-nginx":
+        # nginx -t binds its listener. Use the same unprivileged port on
+        # rootless workers and inside the disposable pod.
+        context = shutil.copytree(ROOT / case.context, path / "nginx")
+        config = context / "nginx.conf"
+        config.write_text(config.read_text().replace("listen 80;", "listen 18080;"))
+        return context
     if case.context:
         return ROOT / case.context
     (path / "input/sub").mkdir(parents=True)
