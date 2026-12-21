@@ -3,6 +3,13 @@
 set -eu
 docker run --rm --pull=never --network=none -i "$1" sh -eu -s -- "$2" <<'JOB'
 test "$(id -u)" = 0
+test ! -e /flashbake/bin/busybox
+for notice in mksh toybox musl; do test -s "/flashbake/licenses/$notice"; done
+/bin/sh -ec 'printf "%s" hello | base64 -w0 | grep -Fx aGVsbG8='
+work=$(mktemp -d)
+touch "$work/input"
+cp "$work/input" "$work/output"
+chmod 600 "$work/output"
 test -f /flashbake/.pod-root
 test -s "$SSL_CERT_FILE"
 test -w "$FLASHBAKE_CACHE"
@@ -16,7 +23,8 @@ FROM scratch
 RUN ["/flashbake/bin/sh", "-ec", "echo ok >/result"]
 DF
 flashbake build --no-cache -o type=oci,dest=/flashbake/image.tar /flashbake/context
-test "$(cat /result)" = ok
+sh -ec 'test "$(cat /result)" = ok'
+rm -rf "$work"
 tar tf /flashbake/image.tar | grep -Fx index.json
 JOB
 
@@ -31,5 +39,5 @@ DF
 /kaniko/executor --context=dir:///flashbake/context --no-push \
     --single-snapshot --ignore-path=/ignored --digest-file=/flashbake/digest
 grep -Eq '^sha256:[0-9a-f]{64}$' /flashbake/digest
-test "$(cat /result)" = ok
+sh -ec 'test "$(cat /result)" = ok'
 JOB

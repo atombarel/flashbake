@@ -1,14 +1,39 @@
 # Build with a static musl flashbake in the context. See docs/pod-mode.md.
-FROM debian:bookworm-slim AS tools
-RUN apt-get update && apt-get install -y --no-install-recommends busybox-static ca-certificates
-RUN mkdir -p /kaniko /payload/bin /payload/certs /payload/store /payload/tmp && \
-    cp /bin/busybox /payload/bin/ && \
-    for app in $(busybox --list); do [ "$app" = busybox ] || ln -sf busybox "/payload/bin/$app"; done && \
+FROM alpine:3.22 AS tools
+RUN apk add --no-cache bash gcc make musl-dev ca-certificates curl linux-headers
+WORKDIR /src
+RUN curl --retry 3 -fsSL https://deb.debian.org/debian/pool/main/m/mksh/mksh_59c.orig.tar.gz -o mksh.tar.gz && \
+    curl --retry 3 -fsSL https://landley.net/toybox/downloads/toybox-0.8.12.tar.gz -o toybox.tar.gz && \
+    mkdir -p /payload/licenses && \
+    curl --retry 3 -fsSL https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5.orig.tar.gz -o musl.tar.gz && \
+    echo '77ae1665a337f1c48c61d6b961db3e52119b38e58884d1c89684af31f87bc506  mksh.tar.gz' | sha256sum -c - && \
+    echo 'ad88a921133ae2231d9f2df875ec0bd42af4429145caea7d7db9e02208a6fd2e  toybox.tar.gz' | sha256sum -c - && \
+    echo 'a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4  musl.tar.gz' | sha256sum -c - && \
+    tar xOzf musl.tar.gz musl-1.2.5/COPYRIGHT > /payload/licenses/musl && tar xzf mksh.tar.gz && tar xzf toybox.tar.gz
+RUN mkdir -p /payload/bin && cd mksh && \
+    awk '/^\/\*/ {block=""} {block=block $0 "\n"} /\*\// {if (block ~ /Copyright/) print block; block=""}' *.c *.h *.opt > /payload/licenses/mksh && \
+    LDFLAGS=-static sh Build.sh -r -j && cp mksh /payload/bin/sh
+RUN set -eu; cd toybox-0.8.12; cp LICENSE /payload/licenses/toybox; \
+    apps="base64 cat chmod cp grep id ls mkdir mktemp mv printf readlink rm sed sleep tar touch wc"; \
+    make allnoconfig; \
+    for app in toybox $apps; do \
+        key=CONFIG_$(echo "$app" | tr a-z A-Z); \
+        sed -i "s/^# $key is not set$/$key=y/" .config; \
+    done; \
+    LDFLAGS=-static make -j4; \
+    cp toybox /payload/bin/; \
+    for app in $apps; do ./toybox | tr ' ' '\n' | grep -Fx "$app"; ln -s toybox "/payload/bin/$app"; done
+RUN mkdir -p /kaniko /payload/certs /payload/store /payload/tmp /startup /identity && \
     cp /etc/ssl/certs/ca-certificates.crt /payload/certs/ca.pem && \
+    echo "root:x:0:0:root:/flashbake:/flashbake/bin/sh" > /identity/passwd && \
+    echo "root:x:0:" > /identity/group && \
+    ln -s /flashbake/bin/sh /startup/sh && \
     ln -s /flashbake/bin/flashbake /kaniko/executor && \
     touch /payload/.pod-root
 
 FROM scratch
+COPY --from=tools /identity /etc
+COPY --from=tools /startup /bin
 COPY --from=tools /kaniko /kaniko
 COPY --from=tools /payload /flashbake
 COPY --chmod=0755 flashbake /flashbake/bin/flashbake
