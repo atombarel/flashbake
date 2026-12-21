@@ -157,7 +157,16 @@ pub fn pairs(text: &str, vars: &Vars, escape: char) -> Result<Vec<(String, Strin
     ensure!(!fields.is_empty(), "missing arguments");
     if !fields[0].contains('=') {
         ensure!(fields.len() >= 2, "missing value for {}", fields[0]);
-        return Ok(vec![(fields.remove(0), fields.join(" "))]);
+        // Legacy ENV consumes the rest of the line as one value. Preserve
+        // whitespace between words, including indentation on continued lines.
+        let (_, value) = text
+            .trim_start()
+            .split_once(char::is_whitespace)
+            .context("missing value")?;
+        return Ok(vec![(
+            fields.remove(0),
+            expand(value.trim_start(), vars, escape)?,
+        )]);
     }
     fields
         .into_iter()
@@ -172,6 +181,15 @@ pub fn pairs(text: &str, vars: &Vars, escape: char) -> Result<Vec<(String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn legacy_env_preserves_internal_spacing() {
+        let vars = Vars::from([("A".into(), "123".into())]);
+        assert_eq!(
+            pairs("KEY   first \t'$A'  \"$A\"", &vars, '\\').unwrap(),
+            [("KEY".into(), "first \t$A  123".into())]
+        );
+    }
+
     #[test]
     fn docker_expansion() {
         let vars = Vars::from([("A".into(), "123".into()), ("B".into(), "".into())]);

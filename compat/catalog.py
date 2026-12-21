@@ -86,6 +86,7 @@ COPY --from=release /bin/grafana* /bin/*/grafana* /bin/""",
         "config": """FROM scratch
 ARG PREFIX=/srv
 ENV HOME=${PREFIX}/app WORD="hello world"
+ENV LEGACY first \tsecond
 WORKDIR $HOME
 COPY input/a ./
 LABEL example="two words"
