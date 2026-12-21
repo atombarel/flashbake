@@ -101,11 +101,17 @@ in separate jobs. The report detects missing and duplicate results.
 
 ## Runtime profiles
 
-The [crun report](https://atombarel.github.io/flashbake/) and
-[pod report](https://atombarel.github.io/flashbake/pod/) use the same prepared
-context, BuildKit image result and reference probe per case. Each has its own
-score, logs and results.json. Use `--runtime crun` (default), `--runtime pod`
-or `--runtime both`. With both, output is split into crun/ and pod/.
+The [unified report](https://atombarel.github.io/flashbake/) shows Docker
+BuildKit, Flashbake crun and Flashbake pod side by side for each architecture.
+Both verdicts use the same Docker result, context and reference probe. Scores
+count strict matches per architecture for each mode. A project passes when both
+modes match Docker on every architecture. The combined results.json identifies
+each mode with `builder`.
+
+Use `--runtime crun` (default), `--runtime pod` or `--runtime both` for builds.
+With both, raw logs are split into crun/ and pod/. Combine them using
+`python3 compat/report.py target/compat --runtime both --platform linux/arm64`
+with one `--platform` per tested architecture.
 
 The compatibility pod uses the same hostname as BuildKit and crun
 (`buildkitsandbox`). PetClinic embeds this value in its JAR. Production pods

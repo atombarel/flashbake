@@ -289,6 +289,34 @@ class CompatibilityTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 manifest(path, ("/missing",))
 
+    def test_shared_docker_reference_and_independent_verdicts(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            path = folder / "results.jsonl"
+            args = folder, [Case("config", "core")], ["linux/amd64"], "both"
+            crun = {
+                "name": "config",
+                "suite": "core",
+                "platform": "linux/amd64",
+                "builder": "crun",
+                "status": "pass",
+                "seconds": {"buildkit": 12, "native": 5},
+            }
+            path.write_text(json.dumps(crun) + "\n")
+            rows = aggregate(*args)
+            self.assertEqual((rows[1]["builder"], rows[1]["status"]), ("pod", "missing"))
+            pod = dict(crun, builder="pod", status="diff")
+            path.write_text(json.dumps(crun) + "\n" + json.dumps(pod) + "\n")
+            page, summary = render(aggregate(*args), "rev", "both")
+            self.assertIn("config | linux/amd64 | ready | pass | diff", summary)
+            self.assertIn("0 / 1 checks", summary)
+            self.assertEqual(page.count("<em>Docker BuildKit</em>12.0s"), 1)
+            self.assertIn("Flashbake pod · matches Docker", page)
+            for row in (crun, pod):
+                row["status"] = "buildkit-error"
+            _, summary = render([crun, pod], "rev", "both")
+            self.assertIn("failed | untested | untested", summary)
+
     def test_incomplete_report_and_escaping(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "results.jsonl"

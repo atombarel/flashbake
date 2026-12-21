@@ -127,15 +127,8 @@ jobs:
         with:
           pattern: results-*
           path: results
-      - name: Render both runtime reports
-        run: |
-          status=0
-          for runtime in crun pod; do
-            dest=target/compat-report
-            if [[ "$runtime" == pod ]]; then dest+=/pod; fi
-            python3 compat/report.py results --cases "$CASES" --runtime "$runtime" --out "$dest" --platform linux/amd64 --platform linux/arm64 $PROFILE || status=1
-          done
-          exit "$status"
+      - name: Compare both Flashbake modes with Docker in one report
+        run: python3 compat/report.py results --cases "$CASES" --runtime both --platform linux/amd64 --platform linux/arm64 $PROFILE
       - uses: actions/upload-artifact@v4
         if: always()
         with:

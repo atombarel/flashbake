@@ -51,7 +51,7 @@ h1{font-size:30px;font-weight:600;letter-spacing:-.025em;line-height:1.2;margin:
 .verdict span::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;margin-right:9px;vertical-align:1px}
 .verdict small{color:var(--faint);font-weight:400;font-size:13px}
 
-.stats{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:10px;margin-bottom:40px;overflow:hidden}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));border:1px solid var(--line);border-radius:10px;margin-bottom:40px;overflow:hidden}
 .stats>*{padding:16px 18px;color:var(--muted);font-size:13px;border-left:1px solid var(--line)}
 .stats>*:first-child{border-left:0}
 .stats a:hover{background:var(--raised);color:var(--muted)}
@@ -75,10 +75,10 @@ h1{font-size:30px;font-weight:600;letter-spacing:-.025em;line-height:1.2;margin:
 .group{margin:40px 0}
 h2{display:flex;align-items:baseline;gap:10px;font-size:15px;font-weight:600;letter-spacing:-.01em;margin:0 0 12px}
 h2 span{font:12px var(--mono);font-weight:400}
-.ok{color:var(--ok)}.bad{color:var(--bad)}
+.warn{color:#d39b39}.ok{color:var(--ok)}.bad{color:var(--bad)}
 h2 .ok{color:var(--muted)}
 .list{border:1px solid var(--line);border-radius:10px;overflow:hidden}
-.cols,summary{display:grid;grid-template-columns:minmax(0,1fr) repeat({{ARCH}},170px) 56px;gap:16px;align-items:center;padding:0 16px}
+.cols,summary{display:grid;grid-template-columns:minmax(160px,1fr) minmax(530px,2.4fr);gap:16px;align-items:center;padding:0 16px}
 .cols{height:36px;color:var(--faint);font:11px var(--mono);text-transform:uppercase;letter-spacing:.05em;background:var(--raised);border-bottom:1px solid var(--line)}
 .r{text-align:right}
 details{border-top:1px solid var(--line)}
@@ -90,8 +90,12 @@ summary:focus-visible{outline:1px solid var(--focus);outline-offset:-1px}
 .name{min-width:0}
 .name strong{display:block;font-weight:500;overflow-wrap:anywhere}
 .name small{display:block;color:var(--muted);font-size:12.5px;overflow-wrap:anywhere}
-.arch{display:flex;align-items:baseline;gap:10px;min-width:0;font:12.5px var(--mono)}
-.arch em{display:none;font-style:normal;color:var(--faint);width:44px}
+.matrix{display:grid;grid-template-columns:0.72fr 1fr repeat({{MODES}},1.35fr);align-items:center;gap:8px}
+.results{min-width:0;font:12px var(--mono)}
+.results .matrix+.matrix{margin-top:8px}
+.results .matrix>span{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.matrix em{display:none;font-style:normal;color:var(--muted)}
+.platform{color:var(--muted)}
 .st{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
 .st::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
 .t{color:var(--muted);white-space:nowrap}
@@ -103,7 +107,7 @@ summary:focus-visible{outline:1px solid var(--focus);outline-offset:-1px}
 .links{display:flex;gap:18px;flex-wrap:wrap;margin:0 0 16px;font-size:13px;color:var(--muted)}
 .links a{border-bottom:1px solid var(--line-2)}
 .links a:hover{border-color:var(--muted)}
-.plats{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:24px;border-top:1px solid var(--line);padding-top:14px}
+.plats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:24px;border-top:1px solid var(--line);padding-top:14px}
 h4{margin:0 0 8px;font:500 12px var(--mono);color:var(--muted)}
 dl{display:grid;grid-template-columns:130px 1fr;gap:5px 12px;margin:0;font-size:13px}
 dt{color:var(--faint)}
@@ -117,20 +121,20 @@ footer{margin-top:64px;padding:24px 0 48px;border-top:1px solid var(--line);disp
 footer nav{display:flex;gap:20px;flex-wrap:wrap}
 footer a{color:var(--muted)}
 
-@media (max-width:760px){
+@media (max-width:890px){
   .wrap{padding:0 16px}
   .intro{padding:36px 0 24px}
   h1{font-size:24px}
   header.top nav .opt{display:none}
-  .stats{grid-template-columns:repeat(2,1fr)}
-  .stats>*:nth-child(3){border-left:0}
-  .stats>*:nth-child(n+3){border-top:1px solid var(--line)}
+  .stats{grid-template-columns:1fr}
+  .stats>*+*{border-left:0;border-top:1px solid var(--line)}
   .cols{display:none}
-  summary{grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:12px 14px}
-  summary .name{grid-column:1/-1}
-  summary .arch{grid-column:1}
-  summary .x{grid-column:2;grid-row:2}
-  .arch em{display:inline}
+  summary{display:block;padding:12px 14px}
+  .results{display:block;margin-top:12px}
+  .matrix{grid-template-columns:1fr;gap:5px}
+  .matrix em{display:block;margin-right:auto}
+  .platform{border-top:1px solid var(--line);padding-top:7px}
+  .seg button{padding:0 6px}
   .body{padding:4px 14px 18px}
   dl{grid-template-columns:110px 1fr}
   .count{margin-left:0}
@@ -153,8 +157,8 @@ footer a{color:var(--muted)}
 </header>
 
 <section class="intro">
-  <h1>BuildKit compatibility · {{RUNTIME}}</h1>{{SWITCH}}
-  <p>Native Flashbake and BuildKit {{BUILDKIT}} build the same pinned sources. Scores require matching scoped files, image config and probes on every architecture. Expand each row for additional layer differences. Times are native / BuildKit and include export, inspection and probes.</p>
+  <h1>Docker BuildKit compatibility</h1>
+  <p>Each Flashbake mode is checked against the same Docker BuildKit {{BUILDKIT}} build per architecture. A pass requires matching scoped files, image configuration and probes. Expand a project for layer differences. Times include export, inspection and probes.</p>
   <div class="verdict">{{VERDICT}}<small>· {{PLATFORMS}} · {{GENERATED}}</small></div>
 </section>
 
@@ -171,7 +175,6 @@ footer a{color:var(--muted)}
   <select aria-label="Sort rows">
     <option value="status">Failures first</option>
     <option value="name">Name</option>
-    <option value="speed">Speed-up</option>
     <option value="time">Build time</option>
   </select>
   <span class="count" aria-live="polite"></span>
@@ -200,7 +203,6 @@ const segs=[...document.querySelectorAll('.seg button')],rows=[...document.query
 const sorters={
   status:(a,b)=>a.dataset.pass-b.dataset.pass||a.dataset.label.localeCompare(b.dataset.label),
   name:(a,b)=>a.dataset.label.localeCompare(b.dataset.label),
-  speed:(a,b)=>(+b.dataset.speed||0)-(+a.dataset.speed||0),
   time:(a,b)=>(+b.dataset.time||0)-(+a.dataset.time||0),
 };
 function update(){
