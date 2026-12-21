@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from catalog import ROOT, cases, materialize
+from layers import categories, changed_scope
 from upstream import PROJECTS
 
 FIELDS = (
@@ -59,12 +60,19 @@ def file_digest(stream, name):
     return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def manifest(archive, paths):
+def manifest(archive, paths, *, exact=None, trees=()):
     entries = {}
     with tarfile.open(archive, "r|") as stream:
         for member in stream:
             name = "/" + member.name.removeprefix("./").rstrip("/")
-            if paths and not any(name == p or name.startswith(p + "/") for p in paths):
+            if exact is not None:
+                if name not in exact and not any(
+                    name == p or name.startswith(p.rstrip("/") + "/") for p in trees
+                ):
+                    continue
+                if any(name == p or name.startswith(p + "/") for p in paths):
+                    continue
+            elif paths and not any(name == p or name.startswith(p + "/") for p in paths):
                 continue
             digest = None
             if member.isfile():
@@ -78,7 +86,7 @@ def manifest(archive, paths):
                 member.linkname,
                 digest,
             )
-    if not entries:
+    if not entries and exact is None:
         raise ValueError(f"empty filesystem selection: {paths}")
     return entries
 
@@ -155,7 +163,7 @@ def probe_http(tag, token, port, case, log):
     raise ValueError(f"HTTP probe failed: expected {expected!r}")
 
 
-def evaluate(engine, case, context, tmp, log, binary, target):
+def evaluate(engine, case, context, tmp, log, binary, target, audit=None):
     token = uuid.uuid4().hex
     tag = "fb-compat:" + token
     env = dict(os.environ, FLASHBAKE_ENGINE="native", FLASHBAKE_RUNTIME="crun")
@@ -222,6 +230,12 @@ def evaluate(engine, case, context, tmp, log, binary, target):
         cleanup.insert(0, ["rm", "-fv", container])
         command(["docker", "export", "-o", str(archive), container], log, 180)
         files = manifest(archive, case.paths)
+        if audit is not None:
+            # Keep the exported final view to resolve overwrites and opaque
+            # directories after both sides have identified the common base.
+            archive.rename(audit["root"])
+            audit["ids"] = info["RootFS"]["Layers"] or []
+            command(["docker", "image", "save", "-o", str(audit["layers"]), tag], log, 240)
         if port := PROJECTS.get(case.name, {}).get("port"):
             cleanup.insert(0, ["rm", "-fv", token])
             probe_http(tag, token, port, case, log)
@@ -318,7 +332,7 @@ def run(case, opts, runtime="crun", shared=None):
                 return {**shared["reference_failure"], "builder": runtime}
             if engine in shared:
                 value, seconds = shared[engine]
-                results.append(value)
+                results.append((value[0], value[1].copy()))
                 row["seconds"][engine] = seconds
                 continue
             start = time.monotonic()
@@ -326,7 +340,51 @@ def run(case, opts, runtime="crun", shared=None):
                 builder = (
                     ("pod" if runtime == "pod" else "native") if engine == "native" else "buildkit"
                 )
-                results.append(evaluate(builder, case, context, tmp, log, opts.bin, opts.platform))
+                audit = None
+                if case.paths and engine != "reference-repeat":
+                    folder = shared.get("work", tmp) if engine == "buildkit" else tmp
+                    audit = {
+                        "root": folder / (engine + ".root.tar"),
+                        "layers": folder / (engine + ".layers.tar"),
+                    }
+                results.append(
+                    evaluate(builder, case, context, tmp, log, opts.bin, opts.platform, audit)
+                )
+                if audit and engine == "buildkit":
+                    shared["audit"] = audit
+                elif audit:
+                    base = shared["audit"]
+                    exact, trees, skip = changed_scope(base, audit)
+                    left, right = [
+                        manifest(side["root"], case.paths, exact=exact, trees=trees)
+                        for side in (base, audit)
+                    ]
+                    extra = differences(left, right)
+                    row["layer_check"] = {
+                        "common_layers": skip,
+                        "entries": len(left.keys() | right.keys()),
+                        "differences": len(extra),
+                        "groups": categories(extra),
+                    }
+                    if extra:
+                        log.write(
+                            "Outside scope differences\n" + json.dumps(extra, indent=2) + "\n"
+                        )
+                    # An executable disappearing from a standard search path
+                    # breaks consumers even when the main probe still works.
+                    for name, (before, after) in extra.items():
+                        if name.rsplit("/", 1)[0] in (
+                            "/bin",
+                            "/sbin",
+                            "/usr/bin",
+                            "/usr/sbin",
+                            "/usr/local/bin",
+                            "/usr/local/sbin",
+                        ) and (not before or not after or before[:-1] != after[:-1]):
+                            if before:
+                                results[0][1][name] = before
+                            if after:
+                                results[1][1][name] = after
             except (
                 OSError,
                 ValueError,
@@ -345,7 +403,7 @@ def run(case, opts, runtime="crun", shared=None):
             finally:
                 row["seconds"][engine] = round(time.monotonic() - start, 2)
             if engine != "native":
-                shared[engine] = (results[-1], row["seconds"][engine])
+                shared[engine] = ((results[-1][0], results[-1][1].copy()), row["seconds"][engine])
         if len(results) == 3:
             repeated, repeated_files = results[2]
             variance = {**differences(ref, repeated), **differences(files, repeated_files)}
@@ -435,9 +493,11 @@ def main():
                         row.get("sample", row.get("error", "")),
                         flush=True,
                     )
-                    if row["status"] == "pass":
+                    if row["status"] == "pass" and not row.get("layer_check", {}).get(
+                        "differences"
+                    ):
                         (options.out / (case.name + ".log")).unlink()
-                    else:
+                    elif row["status"] != "pass":
                         failed = True
     raise SystemExit(int(failed))
 

@@ -128,8 +128,32 @@ def render(rows, revision, runtime=None):
             for key, title in (("native", "Native"), ("buildkit", "BuildKit")):
                 if seconds.get(key):
                     facts.append((title, duration(seconds[key])))
+            if audit := row.get("layer_check"):
+                facts.append(
+                    (
+                        "Additional paths",
+                        f"{audit['entries']:,} checked outside scope · {audit['common_layers']} shared layers skipped",
+                    )
+                )
+                facts.append(("Additional differences", str(audit["differences"])))
+                for kind, group in audit["groups"].items():
+                    facts.append(
+                        (
+                            e(kind),
+                            str(group["count"])
+                            + " · "
+                            + " ".join(f"<code>{e(x)}</code>" for x in group["examples"]),
+                        )
+                    )
             if "runtime" in row:
-                facts.append(("Runtime probe", "ran" if row["runtime"] else "not applicable"))
+                facts.append(
+                    (
+                        "Runtime probe",
+                        ("passed" if "files" in row else "unverified")
+                        if row["runtime"]
+                        else "not applicable",
+                    )
+                )
             if row.get("files"):
                 facts.append(("Entries compared", f"{row['files']:,}"))
             if row.get("paths"):
