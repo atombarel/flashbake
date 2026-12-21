@@ -1,0 +1,72 @@
+name: GitHub Action
+
+on:
+  pull_request:
+    paths: [action.yml, setup/**, action/**, .github/workflows/action.yml]
+  push:
+    branches: [main]
+    paths: [action.yml, setup/**, action/**, .github/workflows/action.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --test action/test/*.test.mjs
+      - id: setup
+        uses: ./setup
+      - name: Check the installed binary and runtime
+        env:
+          VERSION: ${{ steps.setup.outputs.version }}
+          RUNTIME: ${{ steps.setup.outputs.runtime }}
+        run: |
+          test "$(flashbake --version)" = "flashbake $VERSION"
+          if [[ "$RUNNER_OS" == Linux ]]; then test "$RUNTIME" = crun; fi
+          mkdir -p "$RUNNER_TEMP/ctx"
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            printf 'FROM alpine:3.22\nRUN echo "built on $(uname -m)" > /built\n' > "$RUNNER_TEMP/ctx/Dockerfile"
+          else
+            printf 'FROM alpine:3.22\nCOPY Dockerfile /built\n' > "$RUNNER_TEMP/ctx/Dockerfile"
+          fi
+      - id: build
+        uses: ./
+        with:
+          context: ${{ runner.temp }}/ctx
+          tags: localhost/action-test:${{ github.run_id }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+          outputs: type=oci,dest=${{ runner.temp }}/image.tar
+          cache-to: type=gha,scope=action-test-${{ runner.os }}-${{ runner.arch }},mode=max
+      - name: Check the build outputs, then read the GitHub cache from a run step
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          METADATA: ${{ steps.build.outputs.metadata }}
+          SCOPE: action-test-${{ runner.os }}-${{ runner.arch }}
+        run: |
+          [[ "$DIGEST" == sha256:* ]]
+          test "$(jq -r '."containerimage.digest"' <<<"$METADATA")" = "$DIGEST"
+          test -s "$RUNNER_TEMP/image.tar"
+          # An empty local store, so a hit can only come from the GitHub cache.
+          FLASHBAKE_CACHE="$RUNNER_TEMP/empty-store" flashbake build --cache-from "type=gha,scope=$SCOPE" -o "type=oci,dest=$RUNNER_TEMP/again.tar" "$RUNNER_TEMP/ctx" 2>&1 | tee build.log
+          if [[ "$RUNNER_OS" == Linux ]] && ! grep -q CACHED build.log; then
+            echo "::error::The run step did not reuse the GitHub Actions cache"
+            exit 1
+          fi
+      - uses: ./setup
+        with:
+          docker-shim: true
+          prepare-runtime: false
+      - name: Send docker buildx build to Flashbake
+        run: |
+          docker buildx build -o "type=oci,dest=$RUNNER_TEMP/shim.tar" "$RUNNER_TEMP/ctx" 2>&1 | tee shim.log
+          grep -q '^\[flashbake\]' shim.log

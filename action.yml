@@ -1,0 +1,83 @@
+name: Build and push with Flashbake
+description: Build a Dockerfile with Flashbake and push it, load it or export it. Inputs follow docker/build-push-action.
+author: atombarel
+branding:
+  icon: package
+  color: orange
+
+# Lists take one item per line. tags, platforms, add-hosts and secret-envs
+# also accept commas; the other lists contain commas in their values.
+inputs:
+  context:
+    description: Build context, a directory, a Git URL or an HTTP(S) URL.
+    default: .
+  file:
+    description: Path to the Dockerfile. Defaults to Dockerfile in the context.
+  tags:
+    description: Image names to tag the result with.
+  push:
+    description: Push the image to the registries of its tags.
+    default: 'false'
+  load:
+    description: Load the image into the Docker engine of the runner.
+    default: 'false'
+  platforms:
+    description: Target platforms, such as linux/amd64,linux/arm64.
+  target:
+    description: Build this stage instead of the last one.
+  build-args:
+    description: Build arguments, KEY=VALUE.
+  build-contexts:
+    description: Additional named contexts, NAME=SOURCE.
+  labels:
+    description: Image labels, KEY=VALUE.
+  annotations:
+    description: OCI annotations, [SCOPE:]KEY=VALUE.
+  outputs:
+    description: Outputs, type=TYPE,key=value. See flashbake build --help.
+  cache-from:
+    description: Cache sources, such as type=registry,ref=ghcr.io/org/app:cache or type=gha.
+  cache-to:
+    description: Cache destinations, such as type=registry,ref=ghcr.io/org/app:cache,mode=max or type=gha,mode=max.
+  no-cache:
+    description: Rebuild every step without reading the cache.
+    default: 'false'
+  pull:
+    description: Refresh base images from their registries.
+    default: 'false'
+  secrets:
+    description: Secrets as ID=VALUE, one per line. Values are written to a temporary file and masked in logs.
+  secret-files:
+    description: Secrets as ID=PATH.
+  secret-envs:
+    description: Secrets as ID=ENVIRONMENT_VARIABLE.
+  ssh:
+    description: SSH agent sockets or keys to forward, default or ID=PATH.
+  attests:
+    description: Attestations, type=sbom or type=provenance,mode=max.
+  provenance:
+    description: Provenance attestation, true, false, mode=min or mode=max.
+  sbom:
+    description: SBOM attestation, true or false.
+  network:
+    description: Network mode for RUN, default, none or host.
+  add-hosts:
+    description: Extra /etc/hosts entries for RUN, NAME=IP.
+  shm-size:
+    description: Size of /dev/shm for RUN, such as 128m.
+  ulimit:
+    description: Process limits for RUN, such as nofile=1024:2048.
+  version:
+    description: Flashbake version to install when no earlier step set it up.
+
+outputs:
+  imageid:
+    description: Image ID.
+  digest:
+    description: Image manifest or index digest.
+  metadata:
+    description: Build result metadata, as JSON.
+
+runs:
+  using: node24
+  main: action/build.mjs

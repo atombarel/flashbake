@@ -54,6 +54,24 @@ flashbake build --push -t registry.example.com/equipe/app:1.0 .
 
 L’[exemple](examples/hello/Dockerfile) n’a pas de `RUN` : il fonctionne sous Linux et macOS sans rien installer d’autre.
 
+## GitHub Actions
+
+```yaml
+- uses: docker/login-action@v3
+  with:
+    registry: ghcr.io
+    username: ${{ github.actor }}
+    password: ${{ secrets.GITHUB_TOKEN }}
+- uses: atombarel/flashbake@v0.1.2
+  with:
+    push: true
+    tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+    cache-from: type=gha
+    cache-to: type=gha,mode=max
+```
+
+Les entrées portent les noms de `docker/build-push-action`, et aucun builder ne doit démarrer avant. Sur les runners Linux, `RUN` s’exécute dans un bac à sable. Pour lancer `flashbake` dans vos propres étapes, utilisez `atombarel/flashbake/setup@v0.1.2`, qui l’installe et prépare le runner. Lisez [GitHub Actions](docs/github-actions.md) (en anglais).
+
 ## CI Kubernetes sans pod privilégié
 
 Ce montage remplace un service Docker-in-Docker ou un job Kaniko. Définissez `FLASHBAKE_CI_IMAGE` sur `ghcr.io/atombarel/flashbake:0.1.1-ci`. Le job GitLab n’a alors besoin d’aucun service, d’aucun socket et d’aucun réglage particulier du runner.
@@ -161,7 +179,7 @@ Quand Flashbake rencontre une syntaxe qu’il ne prend pas en charge et que Buil
 
 ## Documentation
 
-[Image CI versionnée](docs/ci-image.md) · [Authentification cloud](docs/cloud-auth.md) · [Migration depuis Kaniko](docs/kaniko.md) · [Snapshots et exclusions](docs/snapshots.md)
+[GitHub Actions](docs/github-actions.md) · [Image CI versionnée](docs/ci-image.md) · [Authentification cloud](docs/cloud-auth.md) · [Migration depuis Kaniko](docs/kaniko.md) · [Snapshots et exclusions](docs/snapshots.md)
 
 - [Compatibilité Dockerfile](compat/README.md) · [Résultats par projet](https://atombarel.github.io/flashbake/) · Comparaison de BuildKit et Flashbake natif sous Linux amd64 et arm64
 - [Benchmarks](benchmarks/README.fr.md) : tous les résultats, la méthode, les données brutes, les scripts de reproduction

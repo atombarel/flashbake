@@ -1,0 +1,36 @@
+name: Set up Flashbake
+description: Install Flashbake, the daemonless OCI image builder, and prepare the runner to execute RUN.
+author: atombarel
+branding:
+  icon: package
+  color: orange
+
+inputs:
+  version:
+    description: Flashbake version to install, such as 0.1.1, or latest. Defaults to the version of this action's release.
+    required: false
+    default: ''
+  prepare-runtime:
+    description: On Linux, install crun if it is missing and allow unprivileged user namespaces, so that RUN executes in its sandbox. Needs passwordless sudo or root.
+    required: false
+    default: 'true'
+  docker-shim:
+    description: Put a docker command first in PATH that sends docker build and docker buildx build to Flashbake and every other command to Docker.
+    required: false
+    default: 'false'
+  gha-cache:
+    description: Export ACTIONS_RESULTS_URL and ACTIONS_RUNTIME_TOKEN to later steps, so that --cache-from and --cache-to type=gha work in run steps.
+    required: false
+    default: 'true'
+
+outputs:
+  version:
+    description: The installed Flashbake version.
+  path:
+    description: Absolute path of the flashbake executable.
+  runtime:
+    description: The runtime prepared for RUN, crun or none.
+
+runs:
+  using: node24
+  main: ../action/setup.mjs
