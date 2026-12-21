@@ -76,6 +76,29 @@ class CompatibilityTests(unittest.TestCase):
         self.assertIn("1 / 1 official images", summary)
         self.assertIn("/17/bookworm/Dockerfile", page)
 
+    def test_layer_filter_includes_passing_cases(self):
+        audit = {
+            "entries": 2,
+            "common_layers": 1,
+            "differences": 1,
+            "groups": {"content": {"count": 1, "examples": ["/var/log/apt"]}},
+        }
+        page, _ = render(
+            [
+                {
+                    "name": "config",
+                    "suite": "core",
+                    "platform": "linux/arm64",
+                    "status": "pass",
+                    "layer_check": audit,
+                }
+            ],
+            "rev",
+        )
+        self.assertIn('data-pass="1" data-layers="1"', page)
+        self.assertIn("Layer diffs<span>1</span>", page)
+        self.assertRegex(page, 'data-search="[^"]*/var/log/apt')
+
     def test_official_probes(self):
         from run import matches_response
 

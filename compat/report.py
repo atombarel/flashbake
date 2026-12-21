@@ -51,6 +51,12 @@ def render(rows, revision, runtime=None):
     def passed(name):
         return all(groups[name][p]["status"] == "pass" for p in platforms)
 
+    layer_diffs = {
+        name
+        for name, items in groups.items()
+        if any(r.get("layer_check", {}).get("differences") for r in items.values())
+    }
+
     def score(names):
         return f"{sum(map(passed, names))} / {len(names)}"
 
@@ -139,6 +145,7 @@ def render(rows, revision, runtime=None):
                 )
                 facts.append(("Additional differences", str(audit["differences"])))
                 for kind, group in audit["groups"].items():
+                    search.extend([kind, *group["examples"]])
                     facts.append(
                         (
                             e(kind),
@@ -189,6 +196,7 @@ def render(rows, revision, runtime=None):
         cells = "".join(cell(groups[name][p]) for p in platforms)
         return (
             f'<details id="case-{e(name)}" data-case="{e(name)}" data-pass="{int(passed(name))}" '
+            f'data-layers="{int(name in layer_diffs)}" '
             f'data-label="{label.lower()}" data-search="{e(" ".join(search).lower())}"{data}>'
             f'<summary><span class="name"><strong>{label}</strong><small>{sub}</small></span>'
             f"{cells}{speed_cell}</summary>"
@@ -255,6 +263,7 @@ def render(rows, revision, runtime=None):
         "STATS": "".join(stats),
         "TOTAL": str(len(groups)),
         "FAILING": str(failing),
+        "LAYERS": str(len(layer_diffs)),
         "ARCH": str(len(platforms)),
         "GROUPS": sections,
     }

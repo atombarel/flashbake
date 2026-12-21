@@ -165,6 +165,7 @@ footer a{color:var(--muted)}
   <input type="search" aria-label="Filter results" placeholder="Search projects, stacks, repositories…" autocomplete="off">
   <div class="seg" role="group" aria-label="Status filter">
     <button type="button" data-filter="all" aria-pressed="true">All<span>{{TOTAL}}</span></button>
+    <button type="button" data-filter="layers" aria-pressed="false">Layer diffs<span>{{LAYERS}}</span></button>
     <button type="button" data-filter="fail" aria-pressed="false">Review<span>{{FAILING}}</span></button>
   </div>
   <select aria-label="Sort rows">
@@ -204,14 +205,14 @@ const sorters={
 };
 function update(){
   const term=q.value.trim().toLowerCase();let shown=0;
-  for(const r of rows){r.hidden=(mode==='fail'&&r.dataset.pass==='1')||(term&&!r.dataset.search.includes(term));if(!r.hidden)shown++;}
+  for(const r of rows){r.hidden=(mode==='fail'&&r.dataset.pass==='1')||(mode==='layers'&&r.dataset.layers!=='1')||(term&&!r.dataset.search.includes(term));if(!r.hidden)shown++;}
   document.querySelectorAll('.group').forEach(g=>{
     const list=g.querySelector('.list'),items=[...list.querySelectorAll('details')].sort(sorters[sel.value]);
     items.forEach(r=>list.appendChild(r));g.hidden=!items.some(r=>!r.hidden);
   });
   count.textContent=shown===rows.length?rows.length+' cases':shown+' / '+rows.length;
   empty.style.display=shown?'none':'block';
-  const p=new URLSearchParams();if(term)p.set('q',term);if(mode!=='all')p.set('only','failing');if(sel.value!=='status')p.set('sort',sel.value);
+  const p=new URLSearchParams();if(term)p.set('q',term);if(mode!=='all')p.set('only',mode==='fail'?'failing':mode);if(sel.value!=='status')p.set('sort',sel.value);
   history.replaceState(null,'',(p.toString()?'?'+p:location.pathname)+location.hash);
 }
 const setMode=m=>{mode=m;segs.forEach(s=>s.setAttribute('aria-pressed',s.dataset.filter===m));};
@@ -224,6 +225,7 @@ document.addEventListener('keydown',e=>{
 const p=new URLSearchParams(location.search);
 if(p.get('q'))q.value=p.get('q');
 if(p.get('only')==='failing')setMode('fail');
+if(p.get('only')==='layers')setMode('layers');
 if(sorters[p.get('sort')])sel.value=p.get('sort');
 if(location.hash){const t=document.getElementById(location.hash.slice(1));if(t&&t.tagName==='DETAILS')t.open=true;}
 update();
