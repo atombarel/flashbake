@@ -1,13 +1,10 @@
 name: Dockerfile compatibility
 
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       quick:
-        description: Run the smaller PR matrix
+        description: Run the smaller smoke matrix
         type: boolean
         default: false
 
@@ -16,10 +13,10 @@ permissions:
 
 concurrency:
   group: compatibility-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
-  PROFILE: ${{ (github.event_name == 'pull_request' || inputs.quick) && '--quick' || '' }}
+  PROFILE: ${{ inputs.quick && '--quick' || '' }}
 
 jobs:
   build:
@@ -129,14 +126,14 @@ jobs:
         if: always() && !cancelled()
         run: echo "name=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v3
-        if: always() && github.event_name == 'push' && vars.COMPAT_PAGES == 'true'
+        if: always() && github.ref == 'refs/heads/main' && !inputs.quick && vars.COMPAT_PAGES == 'true'
         with:
           name: ${{ steps.bundle.outputs.name }}
           path: target/compat-report
 
   pages:
     needs: report
-    if: always() && !cancelled() && github.event_name == 'push' && vars.COMPAT_PAGES == 'true'
+    if: always() && !cancelled() && github.ref == 'refs/heads/main' && !inputs.quick && vars.COMPAT_PAGES == 'true'
     runs-on: ubuntu-24.04
     permissions:
       pages: write

@@ -143,10 +143,11 @@ BUILDX_BUILDER=fb-reference python3 compat/run.py --quick
 docker buildx rm fb-reference
 ```
 
-The workflow builds Flashbake once per architecture. Pull requests run Prometheus,
-Traefik, four projects and 29 fixtures per architecture. Pushes to main run all
+The workflow builds Flashbake once per architecture. Both profiles are manual. The quick profile runs Prometheus,
+Traefik, four projects and 29 fixtures per architecture. The full profile runs all
 50 official recipes, 15 projects and 29 fixtures per architecture. Each
-official recipe runs in a separate job. Manual runs offer both profiles.
+official recipe runs in a separate job. Start a full run with
+`gh workflow run compatibility.yml --ref main` or append `-f quick=true` for smoke coverage.
 
 Open the workflow summary or download **compatibility-report** for index.html
 and results.json. Failed jobs retain logs for five days. A missing shard is a
@@ -155,4 +156,4 @@ comparison failure.
 
 GitHub Pages publishes the latest main report, including failed comparisons.
 Set the repository variable COMPAT_PAGES to false to suspend publishing.
-Pull requests and manual runs cannot publish. Logs stay in Actions.
+Only full dispatches on main publish. Pushes and pull requests do not start this workflow. Logs stay in Actions.
