@@ -644,10 +644,15 @@ fn place(
     for (p, meta) in files(store, root, work)? {
         state.record(p, &meta);
     }
-    for (p, target) in links {
+    for (p, target) in &links {
         fs::hard_link(root.join(target), root.join(p))?;
-        state.restored_at(root, target)?;
-        state.restored_at(root, p)?;
+    }
+    // Each link changes ctime for every name on the inode. Sampling earlier
+    // would split BusyBox link groups into a spurious layer on the next RUN.
+    for (p, target) in links {
+        let meta = fs::symlink_metadata(root.join(target))?;
+        state.record(target, &meta);
+        state.record(p, &meta);
     }
     // Directory times last: creating children changes them.
     let mut directories: Vec<_> = directories.into_iter().map(|d| (d, None)).collect();
@@ -851,6 +856,7 @@ mod tests {
             E::File("flashbake/inside", b"protected".to_vec(), 0o644, 0),
             E::Dir("gone", 0o755),
             E::File("gone/sub/file", b"gone".to_vec(), 0o644, 0),
+            E::Hard("usr/bin/another", "usr/bin/small"),
         ]);
         let middle = tar(&[
             E::File("a/.wh.x", Vec::new(), 0o644, 0),
@@ -973,8 +979,8 @@ mod tests {
         assert_eq!(got, want);
         let has = |prefix: &str| got.iter().any(|l| l.starts_with(prefix));
         assert!(has("usr/bin/suid 104755 42:21"));
-        assert!(has("usr/bin/small 100640 42:21 n2"));
-        assert!(has("usr/bin/hard 100640 42:21 n2"));
+        assert!(has("usr/bin/small 100640 42:21 n3"));
+        assert!(has("usr/bin/hard 100640 42:21 n3"));
         assert!(has("usr/bin/alias 120777 0:0 n1 -> tool"));
         assert!(has("b/y 120777 0:0 n1 -> ../keep/z"));
         assert!(
