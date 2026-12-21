@@ -107,6 +107,10 @@ context, BuildKit image result and reference probe per case. Each has its own
 score, logs and results.json. Use `--runtime crun` (default), `--runtime pod`
 or `--runtime both`. With both, output is split into crun/ and pod/.
 
+The compatibility pod uses the same hostname as BuildKit and crun
+(`buildkitsandbox`). PetClinic embeds this value in its JAR. Production pods
+inherit their own hostname and may produce different bytes.
+
 Pod mode runs the static CLI from ci/Dockerfile.pod inside a fresh Docker
 container per case, without privileged mode or a Docker socket. This tests the
 in-place pod executor under Docker defaults. It does not test Kubernetes

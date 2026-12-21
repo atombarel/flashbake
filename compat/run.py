@@ -197,6 +197,8 @@ def evaluate(engine, case, context, tmp, log, binary, target, audit=None):
             "--rm",
             "--name",
             token + "-pod",
+            # Match BuildKit and crun. Maven records git.build.host in PetClinic.
+            "--hostname=buildkitsandbox",
             "-e",
             "FLASHBAKE_RUNTIME=pod",
             "-e",
