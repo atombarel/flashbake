@@ -627,13 +627,12 @@
       "/var/www/html/index.php",
       "/var/www/html/maintenance"
     ],
-    "check": "Load the maintenance CLI and list its options.",
-    "expected": "Usage",
+    "check": "Install a wiki in SQLite and read its site statistics.",
+    "expected": "Total pages       : 1",
     "args": [
-      "php",
-      "/var/www/html/maintenance/run.php",
-      "update",
-      "--help"
+      "sh",
+      "-ec",
+      "php maintenance/run.php install --dbtype sqlite --dbpath /tmp --dbname compat --server http://localhost --scriptpath \"\" --pass LocalTestOnly42! Example Admin && php maintenance/run.php showSiteStats"
     ]
   },
   "official-joomla": {
