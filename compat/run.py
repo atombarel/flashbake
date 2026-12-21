@@ -201,6 +201,9 @@ def evaluate(engine, case, context, tmp, log, binary, target, audit=None):
             "-v",
             f"{exports}:/exports",
             os.environ.get("POD_IMAGE", "fb-pod:test"),
+            "sh",
+            "-ec",
+            'flashbake "$@" && /flashbake/bin/chmod 0644 /exports/image.tar',
             "flashbake",
             "build",
         ]
@@ -220,7 +223,9 @@ def evaluate(engine, case, context, tmp, log, binary, target, audit=None):
                 target,
                 "--provenance=false",
                 "--no-cache",
-                "--network=default" if case.name in PROJECTS else "--network=none",
+                "--network=default"
+                if case.name in PROJECTS or case.name == "public-nginx"
+                else "--network=none",
                 "--progress=plain",
                 "-t",
                 tag,
