@@ -74,7 +74,7 @@ docker image load -i dist/flashbake-builder-linux-amd64.tar
 docker run --rm -i --pull=never --read-only --network none --cap-drop=ALL \
   --security-opt=no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 \
   -e FLASHBAKE_CACHE=/tmp/cache -e FLASHBAKE_OFFLINE=1 \
-  -v "$PWD/examples/hello:/src:ro" flashbake-builder:0.1.1 \
+  -v "$PWD/examples/hello:/src:ro" flashbake-builder:0.1.2 \
   docker build -f - -o type=oci,dest=- /src >payload.tar <<'EOF'
 FROM scratch
 COPY message /message

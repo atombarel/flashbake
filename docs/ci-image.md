@@ -2,8 +2,8 @@
 
 The [CI pod image workflow](../.github/workflows/ci-image.yml) targets
 `ghcr.io/atombarel/flashbake:<version>-ci` for Linux amd64 and arm64.
-For example, publishing GitHub release `v0.1.1` would produce
-`ghcr.io/atombarel/flashbake:0.1.1-ci`. Check the successful workflow
+For example, publishing GitHub release `v0.1.2` would produce
+`ghcr.io/atombarel/flashbake:0.1.2-ci`. Check the successful workflow
 summary for the actual reference and pin its multi-platform digest in
 `FLASHBAKE_CI_IMAGE` in the [GitLab example](../ci/gitlab-ci.yml).
 
