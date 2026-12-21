@@ -121,7 +121,8 @@ fn declare(
     env: &Vars,
     globals: &Vars,
     escape: char,
-) -> Result<()> {
+) -> Result<Vec<String>> {
+    let mut defined = Vec::new();
     for s in words(text, env, escape)? {
         let (k, default) = s
             .split_once('=')
@@ -131,12 +132,15 @@ fn declare(
             .get(k)
             .cloned()
             .or(default)
-            .or_else(|| args.get(k).or_else(|| globals.get(k)).cloned());
-        if let Some(value) = value {
+            .or_else(|| globals.get(k).cloned());
+        if value.is_some() {
+            defined.push(k.to_owned());
+        }
+        if let Some(value) = value.or_else(|| args.get(k).cloned()) {
             args.insert(k.to_owned(), value);
         }
     }
-    Ok(())
+    Ok(defined)
 }
 
 #[derive(Clone)]
@@ -147,6 +151,9 @@ struct Stage {
     // Only layers emitted by this frontend have unique, normalized tar paths.
     has_native_layer: bool,
     args: Vars,
+    // Like BuildKit's AddEnv, an ARG with a value hides an earlier ENV of the
+    // same name in RUN and in substitutions, without changing the config.
+    arg_env: std::collections::BTreeSet<String>,
     cmd_set: bool,
     escape: char,
 }
@@ -170,6 +177,7 @@ impl Stage {
             has_native_layer: false,
             image,
             args: Vars::new(),
+            arg_env: Default::default(),
             cmd_set: false,
             escape: '\\',
         };
@@ -204,7 +212,9 @@ impl Stage {
         let mut env = self.args.clone();
         if let Some(list) = self.config()["Env"].as_array() {
             for field in list {
-                if let Some((name, value)) = field.as_str().and_then(|s| s.split_once('=')) {
+                if let Some((name, value)) = field.as_str().and_then(|s| s.split_once('='))
+                    && !self.arg_env.contains(name)
+                {
                     env.insert(name.into(), value.into());
                 }
             }
@@ -252,6 +262,7 @@ impl Stage {
             Op::Env(e) => {
                 for (k, v) in pairs(&e.arguments.value, env, self.escape)? {
                     self.set_env(&k, &v)?;
+                    self.arg_env.remove(&k);
                 }
                 "ENV"
             }
@@ -300,9 +311,20 @@ impl Stage {
                             matches!(proto.as_str(), "tcp" | "udp" | "sctp"),
                             "invalid protocol {proto}"
                         );
-                        let (lo, hi) = range.split_once('-').unwrap_or((range, range));
-                        let (lo, hi) = (lo.parse::<u16>()?, hi.parse::<u16>()?);
-                        ensure!(lo <= hi, "invalid port range");
+                        // Like BuildKit, expose the container port of
+                        // `[ip:]hostPort:containerPort`. The ExposeInvalidFormat
+                        // check warns about the host part.
+                        let range = match range.rsplit_once(':') {
+                            Some((host, container)) => {
+                                let host = host.rsplit_once(':').map_or(host, |(_, port)| port);
+                                if !host.is_empty() {
+                                    port_range(host)?;
+                                }
+                                container
+                            }
+                            None => range,
+                        };
+                        let (lo, hi) = port_range(range)?;
                         for n in lo..=hi {
                             self.image.config["config"]["ExposedPorts"][format!("{n}/{proto}")] =
                                 json!({});
@@ -688,7 +710,7 @@ impl Builder<'_> {
         let mut text = String::new();
         let kind = match op {
             Op::Arg(a) => {
-                declare(
+                let defined = declare(
                     &a.arguments.value,
                     &mut stage.args,
                     &self.supplied,
@@ -696,6 +718,7 @@ impl Builder<'_> {
                     &self.globals,
                     stage.escape,
                 )?;
+                stage.arg_env.extend(defined);
                 "ARG"
             }
             Op::Onbuild(o) => {
@@ -719,16 +742,42 @@ impl Builder<'_> {
                     } else {
                         stage.user()
                     };
-                    let (u, g, _) = catalog.owner(user, false)?;
-                    let mut dirs = Vec::new();
+                    let (u, mut g, _) = catalog.owner(user, false)?;
+                    let mut missing = Vec::new();
+                    let mut existing = None;
                     for p in dest.ancestors() {
                         if catalog.is_dir(p) {
+                            existing = Some(p);
                             break;
                         }
                         ensure!(!catalog.exists(p), "WORKDIR over an existing file");
-                        dirs.push(Item::dir(p.to_owned(), u, g));
+                        missing.push(p.to_owned());
+                    }
+                    let mut dirs = Vec::new();
+                    let mut mode = 0o755;
+                    for p in existing.into_iter().flat_map(std::path::Path::ancestors) {
+                        if p.as_os_str().is_empty() {
+                            break;
+                        }
+                        let parent_mode = catalog.mode_time(p).map(|(m, _)| m);
+                        if Some(p) == existing && parent_mode.is_some_and(|m| m & 0o2000 != 0) {
+                            // Like mkdir, new directories inherit the setgid
+                            // bit of their parent. BuildKit chowns them only
+                            // for a USER, so otherwise they keep its group.
+                            mode = 0o2755;
+                            if user.is_empty() {
+                                g = catalog.ids(p).context("missing parent owner")?.1;
+                            }
+                        }
+                        dirs.extend(crate::context::existing_parent(catalog, p)?);
                     }
                     dirs.reverse();
+                    dirs.extend(
+                        missing
+                            .into_iter()
+                            .rev()
+                            .map(|p| Item::dir_with_mode(p, u, g, mode)),
+                    );
                     result = Some(self.files.layer(
                         dirs,
                         self.gzip_level,
@@ -1431,6 +1480,9 @@ fn plan<'a, 'src: 'a>(
                 initial[i].clone().context("missing resolved base")?
             };
             stage.cmd_set = false;
+            // A child stage keeps the parent ARG values, but BuildKit applies
+            // the image Env again on top of them.
+            stage.arg_env.clear();
             stage.escape = escape;
             stage.image.config["config"]
                 .as_object_mut()
@@ -1670,3 +1722,18 @@ fn schedule<'a>(
     })?;
     Ok(results)
 }
+
+/// Parse `port` or `low-high`. `u16::from_str` also accepts a leading `+`.
+fn port_range(range: &str) -> Result<(u16, u16)> {
+    let (lo, hi) = range.split_once('-').unwrap_or((range, range));
+    ensure!(
+        !lo.starts_with('+') && !hi.starts_with('+'),
+        "invalid port {range}"
+    );
+    let (lo, hi) = (lo.parse::<u16>()?, hi.parse::<u16>()?);
+    ensure!(lo <= hi, "invalid port range");
+    Ok((lo, hi))
+}
+
+#[cfg(test)]
+mod frontend_tests;

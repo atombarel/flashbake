@@ -1,0 +1,215 @@
+name: CI
+
+# Every push runs CI. A pull request from a branch of this repository is
+# already tested by its push, so only pull requests from forks run here.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # Test code, excluded from the coverage report.
+  COVERAGE_IGNORE: '(_tests\.rs|src/testing\.rs|src/fuzz\.rs)$'
+
+jobs:
+  lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - name: Documentation
+        run: cargo doc --locked --no-deps --document-private-items
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: Advisories, licenses and dependency sources
+        run: cargo deny check
+      - name: Compatibility suite unit tests
+        run: python3 -m unittest discover -s compat
+
+  test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Allow user namespaces for the sandboxed runtime
+        if: runner.os == 'Linux'
+        run: |
+          if ! unshare --user --mount true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      # Linux and macOS compile different code, so lint on both.
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        if: runner.os != 'Linux'
+        run: cargo test --locked
+      # The pod runtime runs as root in its container, and its tests chown
+      # files to other users. Run them as root, and everything else as the
+      # runner user.
+      - name: Test as the runner user
+        if: runner.os == 'Linux'
+        run: cargo test --locked -- --skip rootfs::pod::tests
+      - name: Test the pod runtime as root
+        if: runner.os == 'Linux'
+        run: |
+          sudo env "PATH=$PATH" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
+            cargo test --locked --lib rootfs::pod::tests
+          sudo chown -R "$(id -u):$(id -g)" target
+
+  coverage:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component llvm-tools && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: Allow user namespaces for the sandboxed runtime
+        run: |
+          if ! unshare --user --mount true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Run the tests with coverage
+        run: |
+          cargo llvm-cov --no-report --locked -- --skip rootfs::pod::tests
+          sudo env "PATH=$PATH" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
+            cargo llvm-cov --no-report --locked --lib -- rootfs::pod::tests
+          sudo chown -R "$(id -u):$(id -g)" target
+      - name: Report
+        run: |
+          cargo llvm-cov report --ignore-filename-regex "$COVERAGE_IGNORE" --lcov --output-path lcov.info
+          {
+            echo '### Line coverage (Linux)'
+            echo '```'
+            cargo llvm-cov report --ignore-filename-regex "$COVERAGE_IGNORE" --summary-only
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-lcov
+          path: lcov.info
+          retention-days: 14
+      # Raise the floor when coverage rises. Do not lower it to merge.
+      - name: Coverage floor
+        run: cargo llvm-cov report --ignore-filename-regex "$COVERAGE_IGNORE" --fail-under-lines 80
+
+  # End to end, on the static executable that releases publish: every local
+  # compatibility fixture against BuildKit with both runtimes, then the
+  # registry, cache, Docker and pod scripts. One job, so the worker is set up
+  # once. The upstream projects and official images stay in
+  # compatibility.yml, which runs on demand.
+  compat:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --target x86_64-unknown-linux-musl && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Prepare the Linux worker
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y musl-tools cmake crun uidmap docker-registry busybox-static zstd openssh-client libcap2-bin
+          if ! unshare --user --mount true; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            unshare --user --mount true
+          fi
+      - name: Build the static executable
+        run: |
+          CC_x86_64_unknown_linux_musl=musl-gcc cargo build --locked --release --target x86_64-unknown-linux-musl
+          mkdir -p target/release
+          cp target/x86_64-unknown-linux-musl/release/flashbake target/release/
+          file target/release/flashbake | grep -q 'static'
+          target/release/flashbake --version
+      # The Docker engine bundled with hosted runners can embed an older
+      # Dockerfile frontend. Keep in step with compatibility.yml.
+      - uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
+          driver-opts: image=moby/buildkit:v0.33.1@sha256:cec9f139f45e93c5c69c60f8b07cfad9f43f4ef6b6a6cd917527fea5ff2e3dea
+      - name: Build the pod image
+        run: docker buildx build --load -t fb-pod:test -f ci/Dockerfile.pod target/release
+      - name: Compare with BuildKit, sandboxed and in place
+        env:
+          FLASHBAKE_RUNTIME: crun
+          FLASHBAKE_CACHE: ${{ runner.temp }}/flashbake
+        run: python3 compat/run.py --runtime both --suite local
+      - name: End-to-end scripts
+        if: success() || failure()
+        run: scripts/test-e2e.sh
+      - name: Report
+        if: success() || failure()
+        run: python3 compat/report.py target/compat --suite local --runtime both --platform linux/amd64 --out target/compat-report
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: compat-results
+          path: |
+            target/compat
+            target/compat-report
+            target/e2e
+          retention-days: 14
+
+  # A short run per target catches what the fixed inputs of `cargo test`
+  # miss. Run longer campaigns locally, see fuzz/README.md.
+  fuzz:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - run: cargo +nightly fuzz build
+      - name: Fuzz every target for one minute
+        run: |
+          for target in $(cargo +nightly fuzz list); do
+            cargo +nightly fuzz run "$target" -- -max_total_time=60 -rss_limit_mb=4096
+          done
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          retention-days: 14

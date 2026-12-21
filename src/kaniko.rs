@@ -153,6 +153,8 @@ pub fn run(flags: &[String]) -> Result<()> {
 }
 
 #[cfg(test)]
+mod kaniko_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 

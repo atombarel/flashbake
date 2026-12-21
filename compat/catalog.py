@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from itertools import product
 from pathlib import Path
 
+import synthetic
 from upstream import OFFICIAL, PROJECTS, prepare
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -19,6 +20,7 @@ class Case:
     args: tuple = ()
     paths: tuple = ()
     dockerfile: str = ""
+    fixture: str = ""
 
 
 def cases():
@@ -115,6 +117,9 @@ CMD ["/probe"]""",
     }.items():
         yield Case(name, "core", dockerfile=recipe + "\n")
 
+    for name, fixture, recipe, expected in synthetic.CASES:
+        yield Case(name, "dockerfile", expected=expected, dockerfile=recipe + "\n", fixture=fixture)
+
     # Each dimension changes an instruction or the resulting filesystem.
     sources = {
         "file": "COPY {flags}input/a {dest}",
@@ -150,6 +155,8 @@ def materialize(case, path, platform=None):
         return context
     if case.context:
         return ROOT / case.context
+    if case.suite == "dockerfile":
+        return synthetic.populate(case, path)
     (path / "input/sub").mkdir(parents=True)
     for name in ("a", "b.txt", "c.txt", "sub/file"):
         file = path / "input" / name

@@ -6,6 +6,10 @@ use crate::{
     store::{Committed, Store},
 };
 use anyhow::{Context, Result, bail, ensure};
+#[cfg(test)]
+mod docker_tests;
+#[cfg(test)]
+mod fake_daemon;
 mod socket;
 use serde_json::Value;
 use socket::request;

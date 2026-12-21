@@ -1,0 +1,69 @@
+[package]
+name = "flashbake-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+flashbake = { path = ".." }
+libfuzzer-sys = "0.4"
+
+# Keep the fuzz crate out of the main package's dependency graph.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "paths"
+path = "fuzz_targets/paths.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "context"
+path = "fuzz_targets/context.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dockerignore"
+path = "fuzz_targets/dockerignore.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "unpack"
+path = "fuzz_targets/unpack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "layers"
+path = "fuzz_targets/layers.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "import"
+path = "fuzz_targets/import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decompress"
+path = "fuzz_targets/decompress.rs"
+test = false
+doc = false
+bench = false

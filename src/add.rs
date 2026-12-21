@@ -209,3 +209,30 @@ fn filename(name: &str) -> Result<()> {
     );
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heredoc_and_download_names_are_single_components() {
+        for name in ["file", "a.tar.gz", "...", ".hidden", "with space", "%2e%2e"] {
+            assert!(filename(name).is_ok(), "{name:?}");
+        }
+        for name in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "/etc/passwd",
+            "../x",
+            "dir/",
+            "nul\0byte",
+        ] {
+            assert!(filename(name).is_err(), "{name:?}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod add_tests;

@@ -49,6 +49,10 @@ pub fn reference(raw: &str) -> Result<Reference> {
         let (domain, path) = match name.split_once('/') {
             Some((host, rest)) if host.contains(['.', ':']) || host == "localhost" => {
                 let host_name = if let Some((h, port)) = host.split_once(':') {
+                    // `u16::from_str` also accepts a leading `+`.
+                    if !port.bytes().all(|b| b.is_ascii_digit()) {
+                        return None;
+                    }
                     port.parse::<u16>().ok()?;
                     h
                 } else {
@@ -711,3 +715,6 @@ mod tests {
         assert!(!confirmed.ensure("sha256:a", || Ok(())).unwrap());
     }
 }
+
+#[cfg(test)]
+mod registry_tests;

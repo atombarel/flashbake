@@ -609,6 +609,9 @@ pub fn offline() -> bool {
 }
 
 #[cfg(test)]
+mod cli_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

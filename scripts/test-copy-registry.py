@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Exercise remote-only layers in fresh jobs against an isolated registry."""
 import argparse
+import os
+from pathlib import Path
 import re
 import subprocess
+import tempfile
 import uuid
 
 
@@ -10,8 +13,27 @@ def docker(*args):
     return subprocess.check_output(["docker", *args], text=True, stderr=subprocess.STDOUT)
 
 
-def check(image):
-    registry = docker("run", "-d", "--rm", "registry:2").strip()
+def fixtures(seed):
+    """Inputs made on the host: the CI image has no dd or ln."""
+    seed = Path(seed)
+    (seed / "payload").write_bytes(os.urandom(2 << 20))
+    (seed / "symlink/real").mkdir(parents=True)
+    (seed / "symlink/app").symlink_to("real")
+    (seed / "existing/app/node_modules").mkdir(parents=True)
+    (seed / "existing/app/node_modules").chmod(0o711)
+    (seed / "file/app").mkdir(parents=True)
+    (seed / "file/app/node_modules").touch()
+    (seed / "workdir/app").mkdir(parents=True)
+    (seed / "workdir/app").chmod(0o750)
+    (seed / "named/etc").mkdir(parents=True)
+    (seed / "named/etc/passwd").write_text("dev:x:123:456::/:/bin/sh\n")
+    (seed / "named/etc/group").write_text("dev:x:456:\n")
+
+
+def check(image, seed):
+    fixtures(seed)
+    subprocess.run(["docker", "pull", "-q", "registry:2"], check=True, stdout=subprocess.DEVNULL)
+    registry = subprocess.check_output(["docker", "run", "-d", "--rm", "registry:2"], text=True).strip()
     try:
         # Share only the registry network namespace. The job receives no socket.
         host = "127.0.0.1:5000"
@@ -21,10 +43,11 @@ def check(image):
         def job(script):
             return docker("run", "--rm", "--network", "container:" + registry,
                           "-e", "FLASHBAKE_INSECURE_REGISTRIES=" + host,
-                          "-e", "FLASHBAKE_POD_CACHE_WRITE=1", "--entrypoint", "sh",
+                          "-e", "FLASHBAKE_POD_CACHE_WRITE=1", "-v", f"{seed}:/seed:ro",
+                          "--entrypoint", "sh",
                           image, "-ec", "mkdir /work; cd /work; " + script)
 
-        job(f"""dd if=/dev/urandom of=payload bs=1M count=2
+        job(f"""cp /seed/payload payload
 printf 'FROM scratch\nCOPY payload /payload\nWORKDIR /app\n' >Dockerfile
 flashbake build --push -t {base} .
 """)
@@ -57,17 +80,9 @@ test "$(wc -c </flashbake/saved.tar)" -gt 2097152
 tar tf /flashbake/saved.tar | grep -q '^manifest.json$'
 """)
         print("PASS cross-repo mount, fresh cache, deterministic rebuild, deferred save", ids[0])
-        cases = {
-            "symlink": "mkdir tree/real && ln -s real tree/app",
-            "existing": "mkdir -p tree/app/node_modules && chmod 0711 tree/app/node_modules",
-            "file": "mkdir tree/app && touch tree/app/node_modules",
-            "workdir": "mkdir tree/app && chmod 0750 tree/app",
-            "named": "mkdir tree/etc && echo 'dev:x:123:456::/:/bin/sh' >tree/etc/passwd && echo 'dev:x:456:' >tree/etc/group",
-        }
-        for case, setup in cases.items():
+        for case in ["symlink", "existing", "file", "workdir", "named"]:
             source = prefix + "/base:" + case
-            job(f"""mkdir tree
-{setup}
+            job(f"""cp -a /seed/{case} tree
 printf 'FROM scratch\nCOPY --chown=77:88 tree /\nWORKDIR /app\n' >Dockerfile
 flashbake build --push -t {source} .
 """)
@@ -87,7 +102,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", help="Flashbake CI image")
     try:
-        check(parser.parse_args().image)
+        with tempfile.TemporaryDirectory() as seed:
+            os.chmod(seed, 0o755)
+            check(parser.parse_args().image, seed)
     except subprocess.CalledProcessError as e:
         print(e.output)
         raise

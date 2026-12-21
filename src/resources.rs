@@ -180,7 +180,9 @@ impl Resources {
                 "unknown entitlement {allow}"
             );
         }
-        let mut no_new_privileges = !insecure;
+        // Like BuildKit, setuid programs work in a RUN (`sudo` after USER).
+        // The command already runs in its own user namespace.
+        let mut no_new_privileges = false;
         let mut seccomp = (!insecure).then(||json!({
             "defaultAction":"SCMP_ACT_ALLOW",
             "syscalls":[{"action":"SCMP_ACT_ERRNO","errnoRet":1,"names":[
@@ -289,3 +291,6 @@ mod tests {
         assert!(ulimit("nofile=1024:8").is_err());
     }
 }
+
+#[cfg(test)]
+mod resources_tests;

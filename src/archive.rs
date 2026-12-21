@@ -366,4 +366,175 @@ mod tests {
         let mut decoded = decoded(Trickle(&gz)).unwrap();
         assert!(io::copy(&mut decoded, &mut io::sink()).is_err());
     }
+
+    // `docker load` and `--cache-from` read archives from anywhere. They only
+    // ever write content-addressed blobs to the store, never archive paths.
+    fn import(archive: Vec<u8>) -> Result<Vec<Named>> {
+        let sandbox = crate::testing::Sandbox::new();
+        let store = Store::locked_in(&sandbox.scratch("store"), false).unwrap();
+        let result = store.import(&archive[..], None);
+        sandbox.check();
+        assert!(fs_entries(&sandbox.root).is_empty());
+        result
+    }
+
+    fn fs_entries(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect()
+    }
+
+    fn sha(data: &[u8]) -> String {
+        crate::store::hash(data)
+    }
+
+    fn error(result: Result<Vec<Named>>) -> String {
+        match result {
+            Ok(_) => panic!("hostile archive imported"),
+            Err(e) => format!("{e:#}"),
+        }
+    }
+
+    #[test]
+    fn import_rejects_hostile_member_names() {
+        use crate::testing::RawTar;
+        let blob = b"{}";
+        let id = sha(blob);
+        for name in [
+            format!("blobs/sha256/../../../outside/{id}"),
+            format!("../blobs/sha256/{id}"),
+            "../manifest.json".to_owned(),
+            "blobs/../../index.json".to_owned(),
+        ] {
+            let archive = RawTar::build(|t| {
+                t.file(&name, blob);
+            });
+            assert!(error(import(archive)).contains("invalid path"), "{name}");
+        }
+    }
+
+    #[test]
+    fn import_verifies_every_blob_against_its_name() {
+        use crate::testing::RawTar;
+        let cases: Vec<(String, &[u8], &str)> = vec![
+            (
+                "blobs/sha256/not-a-digest".into(),
+                b"x",
+                "invalid SHA-256 digest",
+            ),
+            ("blobs/sha256/".into(), b"x", "invalid SHA-256 digest"),
+            (
+                format!("blobs/sha256/{}", sha(b"other")),
+                b"tampered",
+                "invalid blob",
+            ),
+            (
+                format!("blobs/sha256/{}", sha(b"x").to_uppercase()),
+                b"x",
+                "invalid blob",
+            ),
+        ];
+        for (name, data, expected) in cases {
+            let archive = RawTar::build(|t| {
+                t.file(&name, data);
+            });
+            let message = error(import(archive));
+            assert!(message.contains(expected), "{name}: {message}");
+        }
+    }
+
+    #[test]
+    fn import_rejects_duplicate_and_missing_metadata() {
+        use crate::testing::RawTar;
+        let duplicate = RawTar::build(|t| {
+            t.file("index.json", br#"{"manifests":[]}"#)
+                .file("./index.json", br#"{"manifests":[]}"#);
+        });
+        assert!(error(import(duplicate)).contains("duplicate OCI index"));
+        let duplicate = RawTar::build(|t| {
+            t.file("manifest.json", b"[]").file("/manifest.json", b"[]");
+        });
+        assert!(error(import(duplicate)).contains("duplicate Docker manifest"));
+        let empty = RawTar::build(|t| {
+            t.file("oci-layout", br#"{"imageLayoutVersion":"1.0.0"}"#);
+        });
+        assert!(error(import(empty)).contains("no OCI index or Docker manifest"));
+        assert!(import(Vec::new()).is_err());
+    }
+
+    #[test]
+    fn import_resolves_docker_manifest_paths_inside_the_archive() {
+        use crate::testing::RawTar;
+        let config =
+            br#"{"architecture":"amd64","os":"linux","rootfs":{"type":"layers","diff_ids":[]}}"#;
+        for (config_path, layers) in [
+            ("../config.json", "[]"),
+            ("config.json", r#"["../../etc/passwd"]"#),
+            ("config.json", r#"["/layer.tar"]"#),
+            ("missing.json", "[]"),
+        ] {
+            let manifest =
+                format!(r#"[{{"Config":"{config_path}","RepoTags":[],"Layers":{layers}}}]"#);
+            let archive = RawTar::build(|t| {
+                t.file("config.json", config)
+                    .file("manifest.json", manifest.as_bytes());
+            });
+            let message = error(import(archive));
+            assert!(
+                message.contains("invalid path") || message.contains("missing archive member"),
+                "{config_path} {layers}: {message}"
+            );
+        }
+    }
+
+    #[test]
+    fn import_rejects_an_index_that_names_absent_blobs() {
+        use crate::testing::RawTar;
+        let index = format!(
+            r#"{{"schemaVersion":2,"manifests":[{{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:{}","size":2}}]}}"#,
+            sha(b"{}")
+        );
+        let archive = RawTar::build(|t| {
+            t.file("index.json", index.as_bytes());
+        });
+        assert!(error(import(archive)).contains("OCI archive is missing"));
+    }
+
+    #[test]
+    fn decoding_rejects_truncated_and_trailing_garbage() {
+        let data = b"payload".repeat(100);
+        let mut gz = Vec::new();
+        let mut writer = flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast());
+        writer.write_all(&data).unwrap();
+        writer.finish().unwrap();
+        let read = |bytes: &[u8]| -> io::Result<Vec<u8>> {
+            let mut out = Vec::new();
+            decoded(bytes).unwrap().read_to_end(&mut out)?;
+            Ok(out)
+        };
+        assert_eq!(read(&gz).unwrap(), data);
+        assert!(read(&gz[..gz.len() - 4]).is_err(), "truncated CRC");
+        let mut corrupt = gz.clone();
+        let n = corrupt.len();
+        corrupt[n - 8] ^= 1;
+        assert!(read(&corrupt).is_err(), "bad CRC");
+        let mut padded = gz.clone();
+        padded.extend([0; 1024]);
+        assert_eq!(read(&padded).unwrap(), data);
+        let mut garbage = gz.clone();
+        garbage.extend(b"\x00\x00garbage");
+        assert!(read(&garbage).is_err(), "non-zero bytes after padding");
+        // Short inputs never panic, whatever their magic bytes say.
+        for magic in [
+            &b""[..],
+            b"\x1f",
+            b"\x1f\x8b",
+            b"BZh",
+            b"\xfd7zXZ\0",
+            b"\x28\xb5\x2f\xfd",
+        ] {
+            let _ = read(magic);
+        }
+    }
 }

@@ -26,6 +26,10 @@ use std::{
     time::Duration,
 };
 
+#[cfg(test)]
+mod guard_tests;
+mod network;
+
 static CONTEXT: OnceLock<PathBuf> = OnceLock::new();
 
 fn check(authorized: bool, uid: u32, init: &str, mounts: &str) -> Result<Vec<PathBuf>> {
@@ -330,6 +334,10 @@ impl State {
                 Snapshot::baseline(root, &excluded)?
             }
         };
+        // Splitting links before the RUN would also change what it sees
+        // (link counts, `cp -a`, `tar`), so keep them and warn instead.
+        let shared = before.hardlink_groups();
+        let mut before = before;
         let (_, _, home, _) = linux::identity(root, &run.user)?;
         let cwd = rootfs::resolve(root, Path::new(&run.cwd))?;
         fs::create_dir_all(&cwd)?;
@@ -346,7 +354,6 @@ impl State {
         let elapsed = crate::timing::start("pod command");
         let status = linux::logged(cmd, run, |mut c| Ok(c.spawn()?));
         drop(elapsed);
-        let mut before = before;
         for path in mounts.restore()? {
             before.restored(&path)?;
         }
@@ -356,6 +363,15 @@ impl State {
         let scan = crate::timing::start("scan RUN changes");
         let (items, after) = before.pod_changes(root, &excluded)?;
         drop(scan);
+        for group in shared {
+            if let Some(item) = items.iter().find(|i| group.iter().any(|p| p == i.path())) {
+                cli::status(format_args!(
+                    "[flashbake] warning: /{} shares its inode with {} other paths, so pod mode changed all of them (BuildKit changes only the name written)",
+                    item.path().display(),
+                    group.len() - 1
+                ));
+            }
+        }
 
         self.layers = layers;
         self.before = Some(after);
@@ -373,16 +389,7 @@ pub(crate) fn supervise(args: &[String]) -> Result<()> {
     cmd.args(args);
     let cwd = std::ffi::CString::new(cwd.as_bytes())?;
     if network == "none" {
-        use serde_json::json;
-        let sockets = ["socket","socketpair"].map(|name| {
-            json!({"syscall":name,"args":[{"index":0,"type":"dword","op":"ne","val":libc::AF_UNIX}]})
-        });
-        let policy = json!({"network":{"mismatch_action":"allow","match_action":{"errno":libc::EAFNOSUPPORT},"filter":sockets}});
-        let filters = seccompiler::compile_from_json(
-            serde_json::to_vec(&policy)?.as_slice(),
-            std::env::consts::ARCH.try_into()?,
-        )?;
-        seccompiler::apply_filter(&filters["network"])?;
+        network::restrict()?;
     }
     // SAFETY: only credential and chdir syscalls run between fork and exec.
     unsafe {

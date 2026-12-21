@@ -30,7 +30,15 @@ fn expand_part(
             '\'' | '"' if !literal && quote.is_none() => quote = Some(c),
             _ if quote == Some(c) => quote = None,
             _ if c == escape && quote != Some('\'') => {
-                if literal && chars.peek() != Some(&'$') && chars.peek() != Some(&escape) {
+                // Like BuildKit, double quotes only escape `"`, `$` and the
+                // escape character itself. Any other backslash stays.
+                let kept = match chars.peek() {
+                    Some(&'$') => false,
+                    Some(&next) if next == escape => false,
+                    Some(&('"' | '\n' | '\r')) => literal,
+                    _ => literal || quote == Some('"'),
+                };
+                if kept {
                     word.push(c);
                     continue;
                 }
@@ -202,6 +210,11 @@ mod tests {
             .unwrap(),
             "123-ok-yes-$A-$A"
         );
+        assert_eq!(
+            expand(r#"\n "a\nb\"c\$A\\d" 'e\nf'"#, &vars, '\\').unwrap(),
+            r#"n a\nb"c$A\d e\nf"#
+        );
+        assert_eq!(expand(r#""a`nb`"c""#, &vars, '`').unwrap(), r#"a`nb"c"#);
         assert_eq!(
             pairs(r#"X="two words" A=y Y=$A"#, &vars, '\\').unwrap(),
             [

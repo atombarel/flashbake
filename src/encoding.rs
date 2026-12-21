@@ -339,3 +339,6 @@ pub fn bundle(store: &Store, images: &[Image], opts: &Build, out: &Export) -> Re
     }
     Ok(bundle)
 }
+
+#[cfg(test)]
+mod encoding_tests;

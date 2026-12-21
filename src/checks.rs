@@ -407,3 +407,6 @@ pub fn evaluate(
     );
     Ok(call == "check")
 }
+
+#[cfg(test)]
+mod check_tests;

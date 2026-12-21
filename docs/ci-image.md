@@ -13,8 +13,18 @@ job's privileges and may access its secrets. Keep the workspace on a mount,
 use a fresh store, and never mount the Docker socket. See
 [pod mode](pod-mode.md) for the runtime checks and exclusions.
 
-The scratch image includes static Flashbake, BusyBox, CA certificates and
-the pod marker under `/flashbake`. It defaults to `sh` with no entrypoint.
+The scratch image includes static Flashbake, mksh as `sh`, selected Toybox
+commands, CA certificates and the pod marker under `/flashbake`. It defaults
+to `sh` with no entrypoint. A runner can also invoke `/flashbake/bin/flashbake`
+directly. The startup link `/bin/sh` can disappear when a build replaces
+the root filesystem. Use `sh` on PATH or `/flashbake/bin/sh` across builds.
+
+The image provides `base64 cat chmod cp grep id ls mkdir mktemp mv printf
+readlink rm sed sleep tar touch wc`. Scripts that used other BusyBox commands
+must supply them separately. The [Dockerfile](../ci/Dockerfile.pod) checks
+source archive hashes and compiles the shell and tools statically with musl.
+Their notices are in `/flashbake/licenses`.
+
 Use `flashbake build` from the job shell. The initial filesystem also has
 `/kaniko/executor` linked to `/flashbake/bin/flashbake`. The CLI determines
 which Kaniko options work. Only rely on that link at startup because

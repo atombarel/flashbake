@@ -10,8 +10,9 @@ Statut : M0 à M2 et optimisations M3 disponibles. La validation locale kind ave
 
 - Linux amd64 ou arm64, une plateforme native par invocation. Le planificateur garde la racine pour une étape du premier au dernier `RUN`. Les autres étapes peuvent résoudre leurs entrées et effectuer les copies indépendantes. Les étapes sans `RUN` et les builds entièrement en cache ne matérialisent pas la racine.
 - Une transition conserve le préfixe commun. Le catalogue des couches abandonnées désigne les sous-arbres à retirer et à restaurer. Au-delà de la moitié du catalogue commun, Flashbake réextrait tout. Après une transition par delta ou une extraction séquentielle, un scan établit la référence. Chaque commande effectue ensuite un scan. Les répertoires sont listés et leurs métadonnées lues en parallèle sur tous les cœurs, les très grands répertoires par blocs de 1 024 entrées. Les entrées sont ensuite visitées dans l’ordre du parcours séquentiel, qui fixe l’ordre du tar et le chemin conservé pour chaque lien physique. L’effacement de la racine supprime les sous-arbres non protégés sur le même pool.
-- Les substituts du §9 sont disponibles. Les cibles sont restaurées avant le diff, y compris si la commande échoue. Les copies de bind sont jetables et restent modifiables même avec `ro`. Les secrets ont le mode 0400 par défaut. Le cache en lecture seule et la taille de tmpfs sont refusés. Placer les sockets SSH et fichiers fournis par le job sous un montage ou sous `/flashbake`. L’image minimale permet de relayer un agent existant, mais ne contient pas les outils OpenSSH de chargement des clés privées.
-- Le superviseur de chaque commande devient subreaper. Le filtre de `--network=none` autorise les sockets Unix. Les scripts heredoc nécessitant une injection, les limites par commande (y compris `--ulimit`), `--add-host`, les options de sécurité et les périphériques sont refusés. Les écritures sous les exclusions font l’objet d’un avertissement général au démarrage, sans surveillance individuelle des fichiers.
+- Les liens physiques de la racine restent partagés pendant un `RUN`. Écrire par un nom modifie donc tous les noms, alors qu’OverlayFS ne copie que le nom écrit. Flashbake affiche un avertissement dans ce cas. Séparer les liens avant chaque `RUN` changerait ce que voit la commande : nombre de liens, `cp -a`, `tar`.
+- Les substituts du §9 sont disponibles. Les cibles sont restaurées avant le diff, y compris si la commande échoue. Les copies de bind sont jetables et restent modifiables même avec `ro`. Les secrets ont le mode 0400 par défaut. Le cache en lecture seule est refusé. La taille de tmpfs est ignorée, avec un avertissement. Placer les sockets SSH et fichiers fournis par le job sous un montage ou sous `/flashbake`. L’image minimale permet de relayer un agent existant, mais ne contient pas les outils OpenSSH de chargement des clés privées.
+- Le superviseur de chaque commande devient subreaper. Sous `--network=none`, un filtre seccomp laisse les sockets Unix, la lecture des interfaces (`NETLINK_ROUTE`) et le loopback, comme l’espace de noms vide de BuildKit. Les autres destinations reçoivent `ENETUNREACH`. Ce filtre garde le build hermétique. Ce n’est pas une frontière de sécurité. Les scripts heredoc nécessitant une injection, les limites par commande (y compris `--ulimit`), `--add-host`, les options de sécurité et les périphériques sont refusés. Les écritures sous les exclusions font l’objet d’un avertissement général au démarrage, sans surveillance individuelle des fichiers.
 - Pour les `RUN` consécutifs (groupes de 16 maximum, hors `rawjson`), une couche à compresser d’au moins 256 Kio est figée dans un tar temporaire. Son diff ID permet de consulter le cache suivant pendant la compression. Une seule couche peut être en attente. Le dernier commit reste synchrone. La publication intervient après le build.
 - Les téléchargements restent parallèles. Avec `--no-cache`, ou sans aucun enregistrement de cache importé ou local, la première étape éligible découverte par le planificateur (une couche d’au moins 16 Mio) indexe toutes ses couches en parallèle pendant la résolution du graphe, du catalogue et du cache. Sinon, la préparation démarre au premier `RUN` non caché : un build entièrement en cache ne décompresse pas la base. L’index décode chaque couche une fois, vérifie son diff ID et ne modifie jamais `/`. La fermeture du plan annule les lectures restantes et attend les travailleurs. Le flux direct du réseau vers la racine reste hors de ce chemin.
 - Aucun tar décompressé n’est écrit dans le store. Le store est souvent un volume réseau distinct de la racine overlay : un tar intermédiaire coûtait une écriture et une relecture complètes de chaque couche, et gardait les deux copies dans le cache de pages du job. Un tar `v2/work/pod-*` laissé par une version antérieure est encore relu si son SHA-256 correspond au diff ID, sur le descripteur vérifié. Sinon il est supprimé. `flashbake prune` efface aussi ces fichiers. Aucun lien physique ne relie le store à la racine.
@@ -70,7 +71,7 @@ Le mode pod est donc nettement plus sûr qu’un runner privilégié. Il est moi
 | Un `RUN` modifie le store ou les couches produites | Store sous `/flashbake`, exclu du diff. Digest vérifié à la lecture de chaque blob avant le push. Store local considéré comme jetable : pas de réutilisation de clichés entre jobs en mode pod, sauf s’ils sont vérifiés. |
 | Empoisonnement d’un cache distant partagé | Clés de cache distinctes (`run-pod-v1`). Écriture vers le cache distant (`--cache-to`) refusée par défaut, autorisée par `FLASHBAKE_POD_CACHE_WRITE=1`, à réserver aux branches protégées. |
 | Démons laissés par un `RUN` (`service x start`) | Flashbake devient `PR_SET_CHILD_SUBREAPER`. Après la fin du `RUN`, il tue tous ses descendants (`SIGTERM`, puis `SIGKILL`). Les processus détachés lui sont rattachés, il les retrouve donc. |
-| `--network=none` | Filtre seccomp sur `socket(AF_INET*)`. Il impose `no_new_privs`, donc on ne l’applique qu’à ces `RUN`. |
+| `--network=none` | Filtre seccomp : sockets Unix, `NETLINK_ROUTE` et IP sans `SOCK_RAW`. `connect`, `sendto`, `sendmsg` et `sendmmsg` passent par une notification utilisateur seccomp qui n’autorise que le loopback, sinon `ENETUNREACH`. `io_uring` est refusé. Sans `CAP_SYS_ADMIN`, le filtre impose `no_new_privs`, donc on ne l’applique qu’à ces `RUN`. |
 
 ## 4. Choix automatique du moteur
 
@@ -88,7 +89,8 @@ Le mode pod efface `/`. Tout ce dont le job a besoin après l’effacement vit d
 
 ```
 /flashbake/bin/flashbake      binaire statique (musl)
-/flashbake/bin/sh, ...        busybox statique, pour le shell du job GitLab
+/flashbake/bin/sh, ...        mksh et commandes Toybox statiques pour les jobs CI
+/flashbake/licenses/          notices de mksh, Toybox et musl
 /flashbake/certs/ca.pem       certificats racine
 /flashbake/store/             store, sauf si FLASHBAKE_CACHE pointe vers un volume
 /flashbake/.pod-root          marqueur d’activation
@@ -109,7 +111,7 @@ python3 scripts/test-pod.py flashbake:pod
 
 Le test utilise Docker uniquement pour créer les conteneurs jetables, sans leur donner le socket. Il vérifie le refus sans marqueur, les UID/GID et modes du tar OCI, la suppression d’un fichier, la survie du shell et le nettoyage des processus détachés.
 
-L’image est `FROM scratch`. `PATH=/flashbake/bin`. `SSL_CERT_FILE=/flashbake/certs/ca.pem`. Le shell du job survit au remplacement de la racine, car son binaire est statique et hors de `/`.
+L’image est `FROM scratch`. `PATH=/flashbake/bin`. `SSL_CERT_FILE=/flashbake/certs/ca.pem`. Le lien `/bin/sh` est disponible au démarrage. Après le remplacement de la racine, utilisez `sh` via le `PATH` ou `/flashbake/bin/sh`. La [liste des commandes disponibles](ci-image.md) est limitée.
 
 ```yaml
 build:
@@ -173,11 +175,11 @@ Sans `mount(2)`, chaque type de montage a son substitut :
 
 | Type | Substitut | Remarque |
 |---|---|---|
-| `cache` | `rename(2)` du répertoire de cache vers la cible, puis retour après le `RUN` | Même système de fichiers requis. Si le cache est un volume, on utilise un lien symbolique et on affiche un avertissement. |
+| `cache` | `rename(2)` du répertoire de cache vers la cible, puis retour après le `RUN` | Même système de fichiers requis. Si le cache est sur un autre périphérique (volume), il est copié une fois par build sous `/flashbake`, sur le périphérique de la racine, puis recopié dans le cache à la fin du build. Un lien symbolique reste le dernier recours. |
 | `secret` | Fichier écrit en `0400` à la cible, supprimé après le `RUN` | Limite documentée : le `RUN` peut le copier ailleurs. C’est vrai dans Docker aussi. |
 | `bind,from=<étape>` | Copie de l’arbre de l’étape (via `copy_file_range`) dans un répertoire temporaire, puis `rename` vers la cible | L’arbre vient des couches du store, pas d’une seconde racine. |
 | `ssh` | Socket relayé à la cible (`mounts::linux::bridge` existe) | — |
-| `tmpfs` | Répertoire vide, vidé après le `RUN` | Pas de vrai tmpfs. |
+| `tmpfs` | Répertoire vide, vidé après le `RUN` | Pas de vrai tmpfs. `size=` est ignoré avec un avertissement. |
 
 Les cibles de montage sont exclues du diff pendant le `RUN`.
 

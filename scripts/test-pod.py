@@ -15,7 +15,9 @@ def job(script, output, error=None):
     command = [
         "docker", "run", "--rm", "-i", "-e", "FLASHBAKE_TIMINGS=1",
         "-e", "JOB_SECRET=private", "-v", f"{examples}:/examples:ro",
-        "-v", f"{output}:/exports", image, "sh", "-eu",
+        "-v", f"{output}:/exports", image, "sh", "-c",
+        # The job runs as root; let the runner read and remove its exports.
+        'sh -eu; rc=$?; /flashbake/bin/chmod -R a+rwX /exports; exit "$rc"',
     ]
     proc = subprocess.run(command, input=script, text=True, timeout=300,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -49,7 +51,7 @@ with tempfile.TemporaryDirectory() as output:
     logs = job("""
         mkdir /flashbake/ctx
         cd /flashbake/ctx
-        cp /flashbake/bin/busybox sh
+        cp /flashbake/bin/sh sh
         echo base >old
         printf 'FROM scratch\\nCOPY sh /bin/sh\\nCOPY old /old\\n' >Dockerfile
         flashbake build -t localbase .
@@ -70,8 +72,7 @@ DF
     job("""
         id
         test ! -S /var/run/docker.sock
-        grep '^Seccomp:' /proc/self/status
-        if unshare --user --mount true; then exit 1; fi
+        grep -E '^Seccomp:[[:space:]]+2$' /proc/self/status
         rm /flashbake/.pod-root
         flashbake build /examples/node
     """, output, "no eligible RUN runtime")

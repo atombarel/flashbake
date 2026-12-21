@@ -25,7 +25,8 @@ cleanup() {
     rm -rf "$work"
 }
 trap cleanup EXIT
-export FLASHBAKE_ENGINE=native FLASHBAKE_CACHE="$work/store"
+# The probe above chose crun; cached builds below run with PATH=/nonexistent.
+export FLASHBAKE_ENGINE=native FLASHBAKE_RUNTIME=crun FLASHBAKE_CACHE="$work/store"
 unset DOCKER_HOST DOCKER_CONTEXT BUILDKIT_HOST FLASHBAKE_OFFLINE
 unset FLASHBAKE_SNAPSHOTTER FLASHBAKE_TMPFS_MIB
 "$bin" pull --no-unpack alpine:3.22
@@ -188,7 +189,7 @@ FLASHBAKE_RUN_TMPFS=1 FLASHBAKE_TMPFS_MIB=96 FLASHBAKE_TIMINGS=1 \
 if grep -q 'retained RUN snapshot' overlap.log; then
     grep -q 'overlap RUN commit' overlap.log
 fi
-PATH=/nonexistent build -f ctx/Overlap -o type=oci,dest=cached.tar 2>cached.log
+(PATH=/nonexistent; build -f ctx/Overlap -o type=oci,dest=cached.tar) 2>cached.log || { cat cached.log; exit 1; }
 test "$(grep -c 'CACHED RUN' cached.log)" = 3
 FLASHBAKE_SNAPSHOTTER=disk build --no-cache -f ctx/Overlap -o type=oci,dest=serial.tar 2>serial.log
 cmp overlap.tar serial.tar
@@ -219,7 +220,7 @@ COPY --from=right /artifact /right
 RUN test "$(cat /left /right)" = "$(printf 'left\nright')"
 EOF
 build -q --no-cache -f ctx/Branches >branches.id
-PATH=/nonexistent build -q -f ctx/Branches | cmp - branches.id
+(PATH=/nonexistent; build -q -f ctx/Branches) | cmp - branches.id
 cat >ctx/Parallel <<'EOF'
 FROM alpine:3.22
 RUN --mount=type=cache,id=concurrency,target=/var/cache/tmp,sharing=locked \

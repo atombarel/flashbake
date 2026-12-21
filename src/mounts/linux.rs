@@ -339,5 +339,8 @@ pub fn attach(
     Ok(state)
 }
 
+#[cfg(test)]
+mod attach_tests;
+
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 pub(crate) mod pod;

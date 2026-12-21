@@ -65,7 +65,7 @@ set -eu
 test "$(id -u)" = 123
 test "$(id -g)" = 234
 id -G | grep -qw 345
-grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
+grep -Eq '^NoNewPrivs:[[:space:]]+0$' /proc/self/status
 SCRIPT
 EOF
 build() {

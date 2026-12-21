@@ -470,3 +470,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod cloud_auth_tests;

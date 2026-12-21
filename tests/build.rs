@@ -1470,12 +1470,15 @@ CMD echo one `
         .output()
         .unwrap();
     assert!(!invalid.status.success());
-    let event: Value = serde_json::from_slice(&invalid.stderr).unwrap();
+    // A status event, such as the selected runtime, can come first.
+    let errors: Vec<String> = String::from_utf8_lossy(&invalid.stderr)
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter_map(|v| v["vertexes"][0]["error"].as_str().map(str::to_owned))
+        .collect();
     assert!(
-        event["vertexes"][0]["error"]
-            .as_str()
-            .unwrap()
-            .contains("--platform")
+        errors.len() == 1 && errors[0].contains("--platform"),
+        "{errors:?}"
     );
     let tty = lab.ok(&["build", "--progress=tty", "ctx"]);
     assert!(String::from_utf8_lossy(&tty.stderr).contains("\x1b[2K"));
@@ -2288,6 +2291,11 @@ fn dependency_context(lab: &Lab) {
     lab.write("ctx/a/h1", "shared inode");
     fs::hard_link(lab.path("ctx/a/h1"), lab.path("ctx/a/h2")).unwrap();
     lab.write("ctx/server.js", "console.log(1)");
+    // Directories with a non-default mode are kept in the layer. Do not let
+    // the umask of the machine decide that (Debian gives users 002).
+    for dir in ["ctx/a", "ctx/a/sub"] {
+        fs::set_permissions(lab.path(dir), fs::Permissions::from_mode(0o755)).unwrap();
+    }
 }
 
 #[test]

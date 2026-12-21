@@ -17,6 +17,8 @@ struct Stamp {
     mode: u32,
     ids: (u32, u32),
     times: Option<(u64, i64, i64, i64, i64)>,
+    // Files only: directory link counts follow their subdirectories.
+    nlink: u64,
 }
 
 impl Stamp {
@@ -35,7 +37,19 @@ impl Stamp {
                     m.ctime_nsec(),
                 )
             }),
+            nlink: if m.is_dir() { 0 } else { m.nlink() },
         }
+    }
+
+    /// Adding or removing a hard link changes only the link count and ctime
+    /// of the inode. BuildKit's differ omits such a file, so a new name for a
+    /// lower file becomes a copy in the layer, not a link.
+    fn unchanged(&self, new: &Self) -> bool {
+        self == new
+            || (self.nlink != new.nlink
+                && (self.dev, self.ino, self.mode, self.ids)
+                    == (new.dev, new.ino, new.mode, new.ids)
+                && matches!((self.times, new.times), (Some(a), Some(b)) if (a.0, a.1, a.2) == (b.0, b.1, b.2)))
     }
 }
 
@@ -121,6 +135,26 @@ impl Snapshot {
         Ok(())
     }
 
+    /// Give every name of a hard link group its own inode, so a write
+    /// through one name leaves the others unchanged, like an OverlayFS
+    /// copy-up. The first name keeps the inode. Copies stop at `budget`
+    /// bytes; the groups left linked are returned.
+    /// Regular files that share an inode under several names. OverlayFS
+    /// copies up only the name a RUN writes, but pod mode has one inode, so a
+    /// write through one name changes them all.
+    pub(crate) fn hardlink_groups(&self) -> Vec<Vec<PathBuf>> {
+        let mut groups: HashMap<(u64, u64), Vec<PathBuf>> = HashMap::new();
+        for (path, stamp) in &self.paths {
+            if stamp.nlink > 1 && stamp.mode & nix::libc::S_IFMT == nix::libc::S_IFREG {
+                groups
+                    .entry((stamp.dev, stamp.ino))
+                    .or_default()
+                    .push(path.clone());
+            }
+        }
+        groups.into_values().filter(|g| g.len() > 1).collect()
+    }
+
     pub(crate) fn pod_changes(
         mut self,
         root: &Path,
@@ -137,7 +171,10 @@ impl Snapshot {
             let stamp = Stamp::new(&meta);
 
             let old = self.paths.remove_entry(rel);
-            if old.as_ref().is_some_and(|(_, previous)| *previous == stamp) {
+            if old
+                .as_ref()
+                .is_some_and(|(_, previous)| previous.unchanged(&stamp))
+            {
                 next.paths.insert(old.unwrap().0, stamp);
                 return Ok(());
             }
@@ -184,6 +221,8 @@ impl Snapshot {
     }
 }
 
+/// Replace `path` with a copy of its file, keeping owner, mode, times and
+/// attributes. chown comes before chmod: it clears setuid bits.
 #[cfg(test)]
 mod tests {
     use super::*;

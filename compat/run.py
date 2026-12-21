@@ -486,13 +486,27 @@ def dispatch_cases(value):
     return list(dict.fromkeys(names))
 
 
+# Fixtures in this repository. They need no upstream download, and CI runs
+# them on every push.
+LOCAL = ("core", "dockerfile", "web", "services", "scripts", "compiled", "managed")
+
+
+def suites(value):
+    """A comma-separated list of suites. `local` stands for LOCAL."""
+    names = set()
+    for name in value.split(","):
+        names.update(LOCAL if name == "local" else (name,))
+    return names
+
+
 def select(opts):
+    wanted = suites(opts.suite)
     selected = [
         c
         for c in cases()
-        if opts.suite in ("all", c.suite) and (not opts.case or c.name in opts.case)
+        if ("all" in wanted or c.suite in wanted) and (not opts.case or c.name in opts.case)
     ]
-    if opts.suite == "all" and not opts.case:
+    if "all" in wanted and not opts.case:
         selected = [c for c in selected if c.suite != "copy"]
     if opts.quick:
         selected = [

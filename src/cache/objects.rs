@@ -357,3 +357,6 @@ fn upload_blocks(client: &Client, url: Url, mut file: File, size: u64) -> Result
     )?)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod objects_tests;

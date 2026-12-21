@@ -141,3 +141,6 @@ pub fn prune(all: bool, dry_run: bool) -> Result<()> {
     ))?;
     Ok(())
 }
+
+#[cfg(test)]
+mod gc_tests;

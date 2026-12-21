@@ -3,6 +3,9 @@ use super::*;
 use crate::{cli, rootfs, runtime::Run};
 use std::os::unix::fs::{OpenOptionsExt, symlink};
 
+#[cfg(test)]
+mod restore_tests;
+
 struct Entry {
     target: PathBuf,
     backup: Option<PathBuf>,
@@ -85,7 +88,10 @@ impl Mounts {
                         !m.readonly,
                         "read-only cache mounts are unsupported in pod mode"
                     );
-                    let data = cachedir(store, &caches[&hash(&m.id)], m)?;
+                    let mut data = cachedir(store, &caches[&hash(&m.id)], m)?;
+                    if !same_device(&data, parent)? {
+                        data = staged(&data)?;
+                    }
                     match fs::rename(&data, &dst) {
                         Ok(()) => self.entries.last_mut().unwrap().cache = Some(data),
                         Err(e) if e.kind() == io::ErrorKind::CrossesDevices => {
@@ -100,7 +106,14 @@ impl Mounts {
                 }
                 Kind::Bind => materialize(store, m, &dst)?,
                 Kind::Tmpfs => {
-                    ensure!(m.size.is_none(), "pod tmpfs substitute cannot enforce size");
+                    // A directory cannot enforce a size. Ignoring the limit
+                    // only differs from BuildKit when a command fills it.
+                    if let Some(size) = m.size {
+                        cli::status(format_args!(
+                            "[flashbake] tmpfs {} ignores size={size} in pod mode",
+                            m.target
+                        ));
+                    }
                     fs::create_dir(&dst)?;
                     permissions(&dst, m)?;
                 }
@@ -154,6 +167,111 @@ impl Mounts {
         Ok(restored)
     }
 }
+fn same_device(a: &Path, b: &Path) -> Result<bool> {
+    use std::os::unix::fs::MetadataExt;
+    Ok(fs::metadata(a)?.dev() == fs::metadata(b)?.dev())
+}
+
+/// Cache directories of a store on another device than `/`, by store path.
+/// BuildKit mounts a real directory. A symbolic link differs (`find`, `du`,
+/// `rm -rf`, `pwd -P`), so the first RUN copies the cache next to `/` once,
+/// each RUN renames it in place, and [`flush_staged`] writes it back.
+static STAGED: std::sync::Mutex<BTreeMap<PathBuf, PathBuf>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+fn staged(data: &Path) -> Result<PathBuf> {
+    let mut staged = STAGED.lock().unwrap();
+    if let Some(path) = staged.get(data) {
+        return Ok(path.clone());
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("cache-")
+        .tempdir_in("/flashbake")?
+        .keep();
+    let path = dir.join("data");
+    copy_tree(data, &path)?;
+    staged.insert(data.to_owned(), path.clone());
+    Ok(path)
+}
+
+/// Write the staged caches back to the store, each replaced atomically under
+/// its lock. A build that fails still keeps its cache, as with BuildKit.
+pub(crate) fn flush_staged() -> Result<()> {
+    let staged = std::mem::take(&mut *STAGED.lock().unwrap());
+    for (data, path) in staged {
+        let dir = data.parent().context("missing cache directory")?;
+        let file = lock(dir)?;
+        file.lock()?;
+        let temp = tempfile::tempdir_in(dir)?;
+        let copy = temp.path().join("data");
+        copy_tree(&path, &copy)?;
+        fs::rename(&data, temp.path().join("old"))?;
+        fs::rename(&copy, &data)?;
+        drop(temp);
+        fs::remove_dir_all(path.parent().context("missing staged cache")?)?;
+    }
+    Ok(())
+}
+
+/// Copy a directory tree with owners, modes, times, symbolic and hard links.
+/// Other special files are left out, as a cache never needs them.
+fn copy_tree(src: &Path, dst: &Path) -> Result<()> {
+    use std::os::unix::fs::{MetadataExt, lchown};
+    let mut links = BTreeMap::new();
+    let mut dirs = Vec::new();
+    for entry in walkdir::WalkDir::new(src).follow_links(false) {
+        let entry = entry?;
+        let meta = fs::symlink_metadata(entry.path())?;
+        let target = dst.join(entry.path().strip_prefix(src)?);
+        let kind = meta.file_type();
+        if kind.is_dir() {
+            fs::create_dir(&target)?;
+            dirs.push((target.clone(), meta.clone()));
+        } else if kind.is_symlink() {
+            symlink(fs::read_link(entry.path())?, &target)?;
+        } else if kind.is_file() {
+            if meta.nlink() > 1 {
+                if let Some(first) = links.get(&(meta.dev(), meta.ino())) {
+                    fs::hard_link(first, &target)?;
+                    continue;
+                }
+                links.insert((meta.dev(), meta.ino()), target.clone());
+            }
+            fs::copy(entry.path(), &target)?;
+        } else {
+            continue;
+        }
+        lchown(&target, Some(meta.uid()), Some(meta.gid()))?;
+        if !kind.is_symlink() {
+            fs::set_permissions(&target, fs::Permissions::from_mode(meta.mode() & 0o7777))?;
+            if kind.is_file() {
+                times(&target, &meta)?;
+            }
+        }
+    }
+    // Directory times change while their entries are created.
+    for (dir, meta) in dirs.iter().rev() {
+        times(dir, meta)?;
+    }
+    Ok(())
+}
+
+fn times(path: &Path, meta: &fs::Metadata) -> Result<()> {
+    use nix::sys::{
+        stat::{UtimensatFlags, utimensat},
+        time::TimeSpec,
+    };
+    use std::os::unix::fs::MetadataExt;
+    utimensat(
+        nix::fcntl::AT_FDCWD,
+        path,
+        &TimeSpec::new(meta.atime(), meta.atime_nsec()),
+        &TimeSpec::new(meta.mtime(), meta.mtime_nsec()),
+        UtimensatFlags::NoFollowSymlink,
+    )?;
+    Ok(())
+}
+
 impl Drop for Mounts {
     fn drop(&mut self) {
         let _ = self.restore();

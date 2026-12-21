@@ -53,8 +53,10 @@ pub(super) fn request(
     // A daemon can close an idle connection at any time. Only retry
     // idempotent reads. Never replay a load on a stale connection.
     if method == "GET" {
+        // macOS refuses socket options once the daemon has hung up: that
+        // connection is stale too, and nothing was sent on it yet.
         let idle = client.idle.lock().unwrap().take();
-        if let Some(stream) = idle {
+        if let Some(stream) = idle.filter(|s| timeouts(s, method).is_ok()) {
             match send(client, stream, method, path, None) {
                 Err(e)
                     if e.downcast_ref::<io::Error>().is_some_and(|e| {
@@ -70,13 +72,15 @@ pub(super) fn request(
             }
         }
     }
-    send(
-        client,
-        UnixStream::connect(&client.socket)?,
-        method,
-        path,
-        upload,
-    )
+    let stream = UnixStream::connect(&client.socket)?;
+    timeouts(&stream, method)?;
+    send(client, stream, method, path, upload)
+}
+
+fn timeouts(stream: &UnixStream, method: &str) -> io::Result<()> {
+    let timeout = Duration::from_secs(if method == "HEAD" { 2 } else { 600 });
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))
 }
 
 fn send(
@@ -86,9 +90,6 @@ fn send(
     path: &str,
     upload: Option<(&crate::store::Store, &crate::output::Archive<'_>)>,
 ) -> Result<Response> {
-    let timeout = Duration::from_secs(if method == "HEAD" { 2 } else { 600 });
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
     let mut out =
         BufWriter::with_capacity(if upload.is_some() { 256 * 1024 } else { 1024 }, &stream);
     write!(out, "{method} {path} HTTP/1.1\r\nHost: localhost\r\n")?;
@@ -198,6 +199,9 @@ fn response<R: BufRead + 'static>(
         body,
     })
 }
+
+#[cfg(test)]
+mod socket_tests;
 
 #[cfg(test)]
 mod tests {

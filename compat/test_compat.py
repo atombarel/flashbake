@@ -9,10 +9,32 @@ from pathlib import Path
 
 from catalog import Case, cases, materialize
 from report import aggregate, render
+import run
 from run import differences, manifest, metadata, select
 
 
 class CompatibilityTests(unittest.TestCase):
+    def test_local_suites_need_no_upstream_project(self):
+        selected = select(Namespace(suite="local", quick=False, case=None, shard=0, shards=1))
+        suites = {c.suite for c in selected}
+        self.assertEqual(suites, set(run.LOCAL))
+        self.assertIn("dockerfile", suites)
+        self.assertFalse(any(c.name in run.PROJECTS for c in selected))
+        pair = select(Namespace(suite="core,dockerfile", quick=False, case=None, shard=0, shards=1))
+        self.assertEqual({c.suite for c in pair}, {"core", "dockerfile"})
+
+    def test_synthetic_cases_are_well_formed(self):
+        import synthetic
+
+        self.assertTrue(synthetic.validate())
+        with tempfile.TemporaryDirectory() as work:
+            for case in [c for c in cases() if c.suite == "dockerfile"]:
+                path = Path(work) / case.name
+                path.mkdir()
+                context = materialize(case, path)
+                self.assertEqual((context / "Dockerfile").read_text(), case.dockerfile)
+                self.assertNotIn("@ALPINE@", case.dockerfile)
+
     def test_catalog(self):
         names = set()
         recipes = set()

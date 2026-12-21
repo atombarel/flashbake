@@ -10,6 +10,8 @@ mod context;
 mod docker;
 mod encoding;
 mod frontend;
+#[cfg(any(test, fuzzing))]
+pub mod fuzz;
 mod gc;
 mod kaniko;
 mod metadata;
@@ -27,6 +29,8 @@ mod sources;
 mod stargz;
 mod store;
 mod syntax;
+#[cfg(any(test, fuzzing))]
+pub(crate) mod testing;
 mod timing;
 mod vars;
 mod winlayers;
@@ -38,7 +42,9 @@ use platform::Platform;
 use std::{env, fs, io, os::unix::process::CommandExt, path::Path, process::Command};
 use store::Store;
 
-fn main() -> Result<()> {
+/// The `flashbake` command line. The binary target is a thin wrapper around
+/// this function, so fuzz targets can link the same code as a library.
+pub fn main() -> Result<()> {
     match run() {
         Err(err) if cli::raw_json() => {
             let error = format!("{err:#}");
@@ -214,15 +220,20 @@ fn dispatch(mut args: Vec<String>) -> Result<()> {
                 runtime::pod::configure(&opts, &store, platforms.len())?;
             }
             let cache = cache::Plan::prepare(&store, &opts)?;
-            let mut images =
-                match frontend::build(files, &opts, &dockerfile, &inputs, &platforms, text) {
-                    Err(ref e)
-                        if let Some(reason) = e.downcast_ref::<frontend::RequiresBuildkit>() =>
-                    {
-                        return compat::build(raw, reason.0, input);
-                    }
-                    result => result?,
-                };
+            let built = frontend::build(files, &opts, &dockerfile, &inputs, &platforms, text);
+            #[cfg(all(
+                target_os = "linux",
+                any(target_arch = "x86_64", target_arch = "aarch64")
+            ))]
+            if runtime::use_pod() {
+                mounts::linux::pod::flush_staged()?;
+            }
+            let mut images = match built {
+                Err(ref e) if let Some(reason) = e.downcast_ref::<frontend::RequiresBuildkit>() => {
+                    return compat::build(raw, reason.0, input);
+                }
+                result => result?,
+            };
             let _export = timing::start("publish");
             cache.annotate(&store, &mut images)?;
             let images = images;

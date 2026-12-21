@@ -9,6 +9,9 @@ use container_device_interface::{
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, env, os::unix::fs::FileTypeExt, path::Path};
 
+#[cfg(test)]
+mod inject_tests;
+
 pub fn inject(config: &mut Value, requests: &[Device]) -> Result<()> {
     for device in requests.iter().filter(|d| d.name.starts_with('/')) {
         let path = Path::new(&device.name);

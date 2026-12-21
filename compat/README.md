@@ -13,6 +13,8 @@ cargo build --locked --release
 python3 -m unittest discover -s compat
 python3 compat/run.py --list
 python3 compat/run.py --quick
+python3 compat/run.py --suite local --runtime both
+python3 compat/run.py --suite dockerfile,core
 python3 compat/run.py --suite official
 python3 compat/run.py --case official-grafana
 python3 compat/run.py --suite projects
@@ -28,12 +30,44 @@ results.jsonl. Failed cases keep a log with the recipe, commands and diff in
 BuildKit / Flashbake order. A nonzero status means a build, runtime probe or
 comparison failed. A BuildKit failure leaves the native result unknown.
 
+## Continuous integration
+
+The `compat` job in `.github/workflows/ci.yml` runs on every push. It builds the
+static release binary, then runs `--suite local --runtime both`: every case that
+needs no upstream project, under crun and in pod mode. `local` is the union of
+`dockerfile`, `core`, `web`, `services`, `scripts`, `compiled` and `managed`.
+The same job runs `scripts/test-e2e.sh`, the registry, cache, Docker, SSH and
+pod integration scripts. `E2E_ONLY="pod registry"` runs a subset.
+
+The `dockerfile` cases live in `compat/synthetic.py`. Each one is a few lines of
+Dockerfile, an optional fixture and an optional expected output. Add a case
+there when you fix a divergence that a small Dockerfile reproduces.
+
+Flashbake follows the BuildKit sandbox. A `RUN` keeps `CAP_NET_RAW` and
+`CAP_MKNOD` and starts without `no_new_privileges`. A new hard link to a file of
+a lower layer is written as a copy. Pod mode moves a cache mount from another
+device onto the root device, ignores the `size` of a `tmpfs` with a
+warning, and keeps loopback and `ip link` working under `--network=none`.
+
+No case checks the differences that remain:
+
+- Rootless crun cannot create device nodes.
+- Under `--network=none`, a pod `RUN` has `no_new_privileges`. Without
+  `CAP_SYS_ADMIN`, the kernel requires it to install the filter. `ip addr` also
+  lists the interfaces of the job.
+- In pod mode, a write through one name of a hard link changes every name,
+  where OverlayFS copies up only the name written. Flashbake warns when a `RUN`
+  changes such a file. Splitting the links before each `RUN` would change what
+  the command sees: link counts, `cp -a` and `tar` output.
+- Pod mode refuses a read-only cache mount.
+
 ## Coverage
 
 | Group | Cases | Focus |
 | --- | ---: | --- |
 | official | 50 | Server images, databases, brokers, CMSs, analytics, toolchains and runtimes |
 | projects | 15 | Pinned upstream applications, libraries and tools |
+| dockerfile | 80 | One feature or filesystem edge case each: parsing, variables, image configuration, COPY/ADD sources, names, modes, links, archives, RUN layer changes, identity, mounts and stages |
 | core | 13 | scratch, stages, .dockerignore, archive extraction, heredoc, symlinks, image configuration, mounts |
 | web | 5 | Go to scratch, npm offline, Node and Python |
 | services | 3 | PostgreSQL, Redis and nginx |

@@ -18,6 +18,8 @@ use std::{
 };
 const PROTOCOL: &str = "flashbake-worker-v2";
 const MAX_FRAME: u64 = 64 << 20;
+#[cfg(test)]
+mod framing_tests;
 
 pub fn enabled() -> bool {
     env::var_os("FLASHBAKE_WORKER").is_some_and(|p| !p.is_empty())

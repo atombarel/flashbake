@@ -7,6 +7,9 @@ use std::os::unix::net::UnixStream;
 
 pub(crate) struct Transfer(BufReader<UnixStream>);
 
+#[cfg(all(test, target_os = "linux"))]
+mod protocol_tests;
+
 #[cfg(target_os = "linux")]
 fn socket_path(dir: &std::fs::File) -> String {
     use std::os::fd::AsRawFd;

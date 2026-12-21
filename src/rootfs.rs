@@ -9,6 +9,10 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use tempfile::TempDir;
+#[cfg(test)]
+mod extract_tests;
+#[cfg(test)]
+mod path_tests;
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "aarch64", target_arch = "x86_64")
@@ -814,7 +818,25 @@ pub(crate) fn restore_time(path: &Path, seconds: u64) -> Result<()> {
     Ok(())
 }
 
+/// Mark `path` deleted for an OverlayFS lower layer. Prefer the native 0:0
+/// character device: Linux 5.8+ lets an unprivileged user create it, and
+/// rmdir honors it. With only a user.overlay.whiteout file below it, rmdir of
+/// an otherwise empty merged directory fails with ENOTEMPTY (seen on 7.2).
 pub(crate) fn whiteout(path: &Path) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use nix::{
+            errno::Errno,
+            sys::stat::{Mode, SFlag, makedev, mknod},
+        };
+        match mknod(path, SFlag::S_IFCHR, Mode::empty(), makedev(0, 0)) {
+            Ok(()) => return Ok(()),
+            Err(Errno::EPERM) => {}
+            Err(e) => {
+                return Err(e).with_context(|| format!("creating whiteout {}", path.display()));
+            }
+        }
+    }
     fs::File::create_new(path)?;
     xattr::set(path, "user.overlay.whiteout", b"y")?;
     let parent = path.parent().context("missing whiteout parent")?;

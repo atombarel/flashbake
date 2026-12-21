@@ -31,9 +31,10 @@ RUN ["/id", "-u"]
 EOF
 "$bin" build --network=none --no-cache -o type=tar,dest=out.tar -o type=local,dest=local ctx 2>log || { cat log; exit 1; }
 grep -q 'cap_net_bind_service=ep' log
-grep -qx '123' log
-"$bin" build --network=none --security-opt=no-new-privileges=false -t suid ctx 2>log || { cat log; exit 1; }
+# As in BuildKit, a setuid program elevates unless no-new-privileges is set.
 grep -qx '0' log || { cat log; exit 1; }
+"$bin" build --network=none --security-opt=no-new-privileges -t nosuid ctx 2>log || { cat log; exit 1; }
+grep -qx '123' log || { cat log; exit 1; }
 python3 - <<'PY'
 import os, stat, tarfile
 assert not os.stat("local/id").st_mode & 0o4000

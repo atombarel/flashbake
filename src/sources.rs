@@ -483,3 +483,8 @@ impl Inputs {
         Ok(Some(image))
     }
 }
+
+#[cfg(test)]
+pub(crate) mod http_fixture;
+#[cfg(test)]
+mod sources_tests;

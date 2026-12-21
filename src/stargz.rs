@@ -1,5 +1,5 @@
 //! Unchunked eStargz. Each nonempty file gets its own seekable gzip member.
-//! See https://github.com/containerd/stargz-snapshotter/blob/main/docs/estargz.md
+//! See <https://github.com/containerd/stargz-snapshotter/blob/main/docs/estargz.md>
 use crate::store::{BlobWriter, Descriptor, LAYER, Layer, Store, hash};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};

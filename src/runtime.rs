@@ -7,6 +7,8 @@ mod devices;
 ))]
 pub(crate) mod pod;
 pub mod remote;
+#[cfg(test)]
+mod run_tests;
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
@@ -444,6 +446,8 @@ mod linux {
         process::Command,
     };
     use walkdir::WalkDir;
+    #[cfg(test)]
+    mod worker_tests;
 
     const DEFAULT_HOSTS: &[u8] =
         b"127.0.0.1 localhost buildkitsandbox\n::1 localhost ip6-localhost ip6-loopback\n";
@@ -722,10 +726,10 @@ mod linux {
     /// OverlayFS copies a file up when it is opened for writing, even if
     /// nothing changes (`useradd` and /etc/.pwd.lock). BuildKit's differ omits
     /// such files, so a drop-in replacement must too.
+    ///
+    /// A copy-up with other names (`ln /lower/file /new`) is omitted too: the
+    /// layer then stores the new name as a copy, as BuildKit's differ does.
     fn unchanged_copy_up(parents: &[PathBuf], src: &Path, meta: &fs::Metadata) -> bool {
-        if meta.nlink() > 1 {
-            return false;
-        }
         for parent in parents {
             let lower = parent.join(src.file_name().unwrap());
             let old = match fs::symlink_metadata(&lower) {
@@ -744,7 +748,6 @@ mod linux {
                 )
             };
             return old.is_file()
-                && old.nlink() <= 1
                 && identity(&old) == identity(meta)
                 && (old.len() > 0
                     || matches!(xattr::get(&lower, "user.overlay.whiteout"), Ok(None)))
@@ -791,10 +794,12 @@ mod linux {
             .find(|f| f.len() >= 3 && (f[0] == name || f[2] == name)))
     }
 
+    /// Resolve USER like BuildKit (moby/sys/user): an empty user is uid 0
+    /// looked up in the image, and the supplementary groups always hold the
+    /// primary group, plus the memberships in /etc/group when USER names no
+    /// group.
     pub(super) fn identity(root: &Path, user: &str) -> Result<(u32, u32, String, Vec<u32>)> {
-        if user.is_empty() {
-            return Ok((0, 0, "/root".into(), vec![]));
-        }
+        let user = if user.is_empty() { "0" } else { user };
         let (u, g) = user
             .split_once(':')
             .map_or((user, None), |(a, b)| (a, Some(b)));
@@ -815,7 +820,7 @@ mod linux {
                     .parse()?,
             },
         };
-        let mut additional = Vec::new();
+        let mut additional = vec![gid];
         if g.is_none_or(str::is_empty)
             && let Some(name) = record.first()
         {
@@ -830,7 +835,6 @@ mod linux {
                     if fields.len() >= 4
                         && fields[3].split(',').any(|member| member == name)
                         && let Ok(id) = fields[2].parse::<u32>()
-                        && id != gid
                         && !additional.contains(&id)
                     {
                         additional.push(id);
@@ -880,7 +884,11 @@ mod linux {
         // A worker can itself be in a container with a restricted capability
         // set. crun cannot give a child a capability the worker does not have.
         use rustix::thread::{CapabilitySet as Cap, capabilities};
+        // BuildKit's default set. MKNOD and NET_RAW only reach the user
+        // namespace and the network namespace of the command.
         let mut allowed = Cap::CHOWN
+            | Cap::MKNOD
+            | Cap::NET_RAW
             | Cap::DAC_OVERRIDE
             | Cap::FOWNER
             | Cap::FSETID
@@ -895,9 +903,7 @@ mod linux {
         if policy.insecure {
             allowed |= Cap::SYS_ADMIN
                 | Cap::NET_ADMIN
-                | Cap::NET_RAW
                 | Cap::SYS_PTRACE
-                | Cap::MKNOD
                 | Cap::SYS_RESOURCE
                 | Cap::DAC_READ_SEARCH;
         }

@@ -221,6 +221,9 @@ pub fn build(args: &[String], reason: &str, stdin: Option<&Path>) -> Result<()> 
 }
 
 #[cfg(test)]
+mod compat_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

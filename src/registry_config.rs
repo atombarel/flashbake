@@ -149,6 +149,29 @@ pub fn missing(error: &anyhow::Error) -> bool {
     )
 }
 
+/// A server or CDN may cancel an HTTP/2 stream or close the connection
+/// while the request is sent (mcr.microsoft.com answers "stream no longer
+/// needed"). The request never completed, so it can be sent again.
+fn http2_refused(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut source = Some(err);
+    while let Some(e) = source {
+        if let Some(h2) = e.downcast_ref::<h2::Error>() {
+            return h2.reason().is_some_and(|r| {
+                [
+                    h2::Reason::NO_ERROR,
+                    h2::Reason::CANCEL,
+                    h2::Reason::REFUSED_STREAM,
+                    h2::Reason::INTERNAL_ERROR,
+                    h2::Reason::ENHANCE_YOUR_CALM,
+                ]
+                .contains(&r)
+            });
+        }
+        source = e.source();
+    }
+    false
+}
+
 fn transient(e: &anyhow::Error) -> bool {
     let status = |c: u16| matches!(c, 408 | 425 | 429 | 500..=599);
     match e.downcast_ref::<Error>() {
@@ -163,6 +186,7 @@ fn transient(e: &anyhow::Error) -> bool {
                 || err.is_connect()
                 || err.is_body()
                 || err.status().is_some_and(|s| status(s.as_u16()))
+                || http2_refused(err)
         }
         Some(Error::IoError(err)) => matches!(
             err.kind(),
@@ -304,3 +328,6 @@ impl Registry {
         })
     }
 }
+
+#[cfg(test)]
+pub(crate) mod config_tests;

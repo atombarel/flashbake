@@ -13,9 +13,14 @@ Usage: test-lazy-registry.py IMAGE  (the pod CI image, see ci/Dockerfile.pod,
 or any Flashbake image whose RUN runtime works in a default container).
 """
 import argparse
+import io
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
+import tarfile
+import tempfile
 import uuid
 
 LARGE = 1 << 20
@@ -53,7 +58,31 @@ class Registry:
         docker("rm", "-fv", self.id)
 
 
+def base_context(ctx):
+    """A tiny BusyBox root from Alpine plus 4 MiB of incompressible payload.
+    The CI image has no BusyBox, so the root comes from the host."""
+    ctx = Path(ctx)
+    container = docker("create", "alpine:3.22").strip()
+    try:
+        export = subprocess.run(["docker", "export", container], check=True,
+                                stdout=subprocess.PIPE).stdout
+    finally:
+        docker("rm", container)
+    root = ctx / "root"
+    with tarfile.open(fileobj=io.BytesIO(export)) as archive:
+        keep = [m for m in archive if m.name == "bin/busybox"
+                or m.name.startswith("lib/ld-musl-") or m.name.startswith("lib/libc.musl-")]
+        archive.extractall(root, members=keep, filter="tar")
+    for app in ["sh", "head", "wc", "cat", "test", "echo"]:
+        (root / "bin" / app).symlink_to("busybox")
+    (ctx / "payload").write_bytes(os.urandom(4 << 20))
+    (ctx / "Dockerfile").write_text("FROM scratch\nCOPY root /\nCOPY payload /payload\n")
+
+
 def check(image, runtime, extra=()):
+    seed = tempfile.TemporaryDirectory()
+    os.chmod(seed.name, 0o755)
+    base_context(seed.name)
     registry = Registry()
     host = "127.0.0.1:5000"
     prefix = f"{host}/{uuid.uuid4().hex}"
@@ -64,6 +93,7 @@ def check(image, runtime, extra=()):
         if runtime:
             env += ["-e", "FLASHBAKE_RUNTIME=" + runtime]
         out = docker("run", "--rm", "--network", "container:" + registry.id, *env, *extra,
+                     "-v", f"{seed.name}:/seed:ro",
                      "--entrypoint", "sh", image, "-ec",
                      "mkdir -p /tmp/work && cd /tmp/work\n" + script)
         for text in expect:
@@ -75,16 +105,7 @@ def check(image, runtime, extra=()):
 
     try:
         base = prefix + "/base:v1"
-        # A tiny busybox root plus 4 MiB of incompressible base payload.
-        job(f"""mkdir -p ctx/bin
-for p in /flashbake/bin/busybox /bin/busybox /usr/bin/busybox; do
-    if [ -x "$p" ]; then cp "$p" ctx/bin/busybox; break; fi
-done
-for app in sh head wc cat test echo; do ln -s busybox ctx/bin/$app; done
-dd if=/dev/urandom of=ctx/payload bs=1M count=4 2>/dev/null
-printf 'FROM scratch\\nCOPY bin /bin\\nCOPY payload /payload\\n' >ctx/Dockerfile
-flashbake build --push -t {base} ctx
-""")
+        job(f"flashbake build --push -t {base} /seed\n")
         base_layers = set(layers(base))
         registry.downloads()
 
@@ -193,6 +214,7 @@ flashbake build --push -t {tag4} --cache-from type=registry,ref={cache4} --cache
         print("PASS mixed push and OCI export materializes remote layers")
     finally:
         registry.stop()
+        seed.cleanup()
 
 
 if __name__ == "__main__":

@@ -19,6 +19,10 @@ use std::{
 };
 use walkdir::{WalkDir, os::unix::FileTypeExt as _};
 
+#[cfg(test)]
+mod ignore_tests;
+#[cfg(test)]
+mod source_tests;
 mod stat_cache;
 pub use stat_cache::Memo;
 use stat_cache::{Stamp, StatCache};
@@ -169,6 +173,11 @@ impl Ignore {
     }
 
     fn patterns<'a>(lines: impl IntoIterator<Item = &'a str>) -> Result<Self> {
+        // Go decodes each invalid UTF-8 byte of a file name as one rune, so
+        // Docker's wildcards match names that are not UTF-8. Match bytes too.
+        const ANY: &str = "(?-u:.)*";
+        const NAME: &str = "(?-u:[^/])*";
+        const CHAR: &str = "(?:[^/]|(?-u:[\\x80-\\xff]))";
         let mut rules = Vec::new();
         for line in lines {
             let raw = line.trim();
@@ -178,6 +187,9 @@ impl Ignore {
                 !include || !rule.is_empty(),
                 "invalid exclusion pattern '!'"
             );
+            // Clean the rule like Go's filepath.Clean, then drop the leading
+            // `/`: `..` never climbs above a rooted rule, so `/../x` is `x`.
+            let rooted = rule.starts_with('/');
             let mut pieces = Vec::new();
             for component in rule.split('/') {
                 match component {
@@ -185,6 +197,7 @@ impl Ignore {
                     ".." if !pieces.is_empty() && pieces.last() != Some(&"..") => {
                         pieces.pop();
                     }
+                    ".." if rooted => {}
                     _ => pieces.push(component),
                 }
             }
@@ -200,15 +213,15 @@ impl Ignore {
                     '*' if chars.next_if_eq(&'*').is_some() => {
                         let slash = chars.next_if_eq(&'/').is_some();
                         if chars.peek().is_none() {
-                            pattern.push_str(".*");
+                            pattern.push_str(ANY);
                         } else if slash || !leading_suffix {
-                            pattern.push_str("(?:.*/)?");
+                            pattern.push_str(&format!("(?:{ANY}/)?"));
                         } else {
-                            pattern.push_str(".*");
+                            pattern.push_str(ANY);
                         }
                     }
-                    '*' => pattern.push_str("[^/]*"),
-                    '?' => pattern.push_str("[^/]"),
+                    '*' => pattern.push_str(NAME),
+                    '?' => pattern.push_str(CHAR),
                     '[' => {
                         pattern.push('[');
                         loop {
@@ -239,7 +252,7 @@ impl Ignore {
         }
         Ok(Self(rules))
     }
-    fn excluded(&self, p: &Path) -> bool {
+    pub(crate) fn excluded(&self, p: &Path) -> bool {
         if self.0.is_empty() {
             return false;
         }
@@ -266,8 +279,11 @@ impl Ignore {
         }
         excluded
     }
-    fn can_prune(&self, p: &Path) -> bool {
-        self.excluded(p) && self.0.iter().all(|(_, include)| !include)
+    pub(crate) fn can_prune(&self, p: &Path) -> bool {
+        self.excluded(p) && !self.has_exceptions()
+    }
+    pub(crate) fn has_exceptions(&self) -> bool {
+        self.0.iter().any(|(_, include)| *include)
     }
 }
 
@@ -307,11 +323,19 @@ impl Item {
             .fold(0, |sum, item| sum.saturating_add(item.size))
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
     pub fn dir(path: PathBuf, uid: u32, gid: u32) -> Self {
+        Self::dir_with_mode(path, uid, gid, 0o755)
+    }
+
+    pub fn dir_with_mode(path: PathBuf, uid: u32, gid: u32, mode: u32) -> Self {
         Self {
             path,
             source: Source::Directory,
-            mode: 0o755,
+            mode,
             uid,
             gid,
             size: 0,
@@ -673,6 +697,56 @@ impl Copy {
     }
 }
 
+/// The entry a layer must repeat for an existing directory above its
+/// changes. Each tar is unpacked separately for OverlayFS, so an implicit
+/// parent would shadow the lower directory as root:root 0755.
+pub(crate) fn existing_parent(view: &Catalog, parent: &Path) -> Result<Option<Item>> {
+    let (uid, gid) = view.ids(parent).context("missing parent owner")?;
+    let (mode, mtime) = view.mode_time(parent).context("missing parent mode")?;
+    let attrs = view.attrs(parent);
+    if (uid, gid, mode) == (0, 0, 0o755) && attrs.is_none() {
+        return Ok(None);
+    }
+    let mut dir = Item::dir_with_mode(parent.to_owned(), uid, gid, mode);
+    dir.mtime = mtime;
+    dir.attrs = attrs.cloned().unwrap_or_default();
+    Ok(Some(dir))
+}
+
+/// The group of the nearest existing directory above `path`, if that
+/// directory is setgid. A new directory below it inherits both, like mkdir.
+fn setgid_group(items: &BTreeMap<PathBuf, Item>, view: &Catalog, path: &Path) -> Option<u32> {
+    for p in path.ancestors().skip(1) {
+        if let Some(item) = items.get(p) {
+            return (item.mode & 0o2000 != 0).then_some(item.gid);
+        }
+        if p.as_os_str().is_empty() {
+            return None;
+        }
+        if view.is_dir(p) {
+            return view
+                .mode_time(p)
+                .filter(|(m, _)| m & 0o2000 != 0)
+                .and(view.ids(p))
+                .map(|(_, g)| g);
+        }
+    }
+    None
+}
+
+impl Item {
+    /// BuildKit creates new directories with mkdir and chowns them only for
+    /// --chown, so they keep the setgid bit and otherwise the group.
+    fn inherit_setgid(&mut self, group: Option<u32>, spec: &Copy) {
+        if let Some(group) = group {
+            self.mode |= 0o2000;
+            if spec.owner.is_none() {
+                self.gid = group;
+            }
+        }
+    }
+}
+
 fn add_parents(
     items: &mut BTreeMap<PathBuf, Item>,
     view: &Catalog,
@@ -687,21 +761,13 @@ fn add_parents(
             .any(|c| c.as_encoded_bytes().starts_with(b".wh.")),
         "COPY destination reserved for OCI whiteouts"
     );
+    let setgid_group = setgid_group(items, view, path);
     for parent in path.ancestors().skip(1) {
         if parent.as_os_str().is_empty() || items.contains_key(parent) {
             break;
         }
         if view.is_dir(parent) {
-            // Each tar is unpacked separately for OverlayFS. An implicit
-            // parent would shadow the lower directory as root:root 0755.
-            let (uid, gid) = view.ids(parent).context("missing parent owner")?;
-            let (mode, mtime) = view.mode_time(parent).context("missing parent mode")?;
-            let attrs = view.attrs(parent);
-            if (uid, gid, mode) != (0, 0, 0o755) || attrs.is_some() {
-                let mut dir = Item::dir(parent.to_owned(), uid, gid);
-                dir.mode = mode;
-                dir.mtime = mtime;
-                dir.attrs = attrs.cloned().unwrap_or_default();
+            if let Some(dir) = existing_parent(view, parent)? {
                 items.insert(parent.to_owned(), dir);
             }
             continue;
@@ -712,6 +778,7 @@ fn add_parents(
             parent.display()
         );
         let mut dir = Item::dir(parent.to_owned(), uid, gid);
+        dir.inherit_setgid(setgid_group, spec);
         // BuildKit uses numeric --chmod for newly created ancestors too.
         if let Some(Mode::Octal(bits)) = &spec.mode {
             dir.mode = *bits;
@@ -945,10 +1012,20 @@ impl ContextFiles<'_> {
                     target.clone()
                 };
                 let is_root = dir && e.path() == file;
-                let owner = if is_root || spec.owner.is_some() {
+                let rel = e.path().strip_prefix(self.root)?;
+                // An extracted archive can imply parent directories it has
+                // no entry for. Like BuildKit, they stay root-owned, even
+                // with --chown.
+                let implied = self
+                    .source_catalog
+                    .is_some_and(|catalog| !catalog.exists(rel) && e.file_type().is_dir());
+                let owner = if is_root {
+                    (uid, gid)
+                } else if implied {
+                    (0, 0)
+                } else if spec.owner.is_some() {
                     (uid, gid)
                 } else {
-                    let rel = e.path().strip_prefix(self.root)?;
                     self.source_catalog
                         .and_then(|catalog| catalog.ids(rel))
                         .unwrap_or((uid, gid))
@@ -1016,7 +1093,11 @@ impl ContextFiles<'_> {
         let mut items = BTreeMap::new();
         for (f, item) in found.into_iter().zip(read_items) {
             add_parents(&mut items, view, &f.path, uid, gid, spec)?;
-            items.insert(f.path, item.context("unread COPY entry")?);
+            let mut item = item.context("unread COPY entry")?;
+            if f.is_root && spec.mode.is_none() {
+                item.inherit_setgid(setgid_group(&items, view, &f.path), spec);
+            }
+            items.insert(f.path, item);
         }
         Ok(items)
     }
@@ -1315,6 +1396,35 @@ mod tests {
             let item = &items[Path::new(path)];
             assert_eq!((item.mode, item.uid, item.gid), (0o640, 42, 17));
         }
+    }
+
+    #[test]
+    fn new_copy_parents_inherit_a_setgid_directory() {
+        let parents = |owner: Option<&str>, uid, gid| {
+            let mut items = BTreeMap::new();
+            items.insert(
+                PathBuf::from("a"),
+                Item::dir_with_mode("a".into(), 0, 7, 0o2775),
+            );
+            let spec = Copy {
+                owner: owner.map(str::to_owned),
+                ..Default::default()
+            };
+            add_parents(
+                &mut items,
+                &Catalog::default(),
+                Path::new("a/b/c/file"),
+                uid,
+                gid,
+                &spec,
+            )
+            .unwrap();
+            ["a/b", "a/b/c"].map(|p| (items[Path::new(p)].mode, items[Path::new(p)].gid))
+        };
+        // BuildKit chowns new ancestors only for --chown. mkdir keeps the
+        // setgid bit and, without --chown, the group of the parent.
+        assert_eq!(parents(None, 0, 0), [(0o2755, 7); 2]);
+        assert_eq!(parents(Some("1:2"), 1, 2), [(0o2755, 2); 2]);
     }
 
     #[test]

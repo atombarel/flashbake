@@ -129,10 +129,10 @@ impl Mount {
                     }
                 }
                 "ro" | "readonly" if matches!(kind, Kind::Bind | Kind::Cache) => {
-                    m.readonly = v.parse()?
+                    m.readonly = parse_bool(v)?
                 }
                 "rw" | "readwrite" if matches!(kind, Kind::Bind | Kind::Cache) => {
-                    m.readonly = !v.parse::<bool>()?
+                    m.readonly = !parse_bool(v)?
                 }
                 "uid" if kind != Kind::Bind => m.uid = v.parse()?,
                 "gid" if kind != Kind::Bind => m.gid = v.parse()?,
@@ -141,7 +141,9 @@ impl Mount {
                     ensure!(m.mode <= 0o7777, "invalid mount mode");
                 }
                 "size" if kind == Kind::Tmpfs => m.size = Some(crate::resources::bytes(v)?),
-                "required" if matches!(kind, Kind::Secret | Kind::Ssh) => m.required = v.parse()?,
+                "required" if matches!(kind, Kind::Secret | Kind::Ssh) => {
+                    m.required = parse_bool(v)?
+                }
                 "env" if kind == Kind::Secret => {
                     ensure!(
                         !v.is_empty() && !v.contains(['=', '\0']),
@@ -335,6 +337,18 @@ pub(crate) mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::attach;
 
+/// The spellings of Go's `strconv.ParseBool`, which BuildKit uses for mount
+/// options.
+fn parse_bool(value: &str) -> Result<bool> {
+    match value {
+        "1" | "t" | "T" | "true" | "TRUE" | "True" => Ok(true),
+        "0" | "f" | "F" | "false" | "FALSE" | "False" => Ok(false),
+        _ => bail!("invalid boolean {value:?}"),
+    }
+}
+
+#[cfg(test)]
+mod mount_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

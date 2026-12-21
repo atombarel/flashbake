@@ -268,6 +268,8 @@ fn markers(command: &str) -> Vec<(String, bool)> {
 }
 
 #[cfg(test)]
+mod syntax_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
