@@ -518,7 +518,31 @@ mod linux {
             let mut seen = HashSet::new();
             let mut paths = Vec::with_capacity(image.layers.len());
             let mut missing = Vec::new();
+            // Some kernels return ENOTEMPTY when removing an otherwise empty
+            // directory containing only lower user.overlay.whiteout entries.
+            // Apply small deletion-only base layers to a private merged prefix
+            // once per worker. Never change a shared content-addressed snapshot.
+            let mut merged = None;
             for (i, d) in image.layers.iter().enumerate().rev() {
+                if i < self.base_layers && d.size <= 4096 && Changes::deletion_only(store, d)? {
+                    let target = self
+                        .retained
+                        .join(format!("merged-{}", key(&image.layers[..=i])?));
+                    if !target.is_dir() {
+                        let mut prefix = image.clone();
+                        prefix.layers.truncate(i + 1);
+                        let tmp = crate::rootfs::flattened_in(
+                            store,
+                            &prefix,
+                            self.retained,
+                            crate::rootfs::Extraction::Seed,
+                        )?;
+                        fs::set_permissions(tmp.path(), fs::Permissions::from_mode(0o755))?;
+                        fs::rename(tmp.path(), &target)?;
+                    }
+                    merged = Some(target);
+                    break;
+                }
                 let id = d.snapshot_id()?;
                 if !seen.insert(id.clone()) {
                     continue;
@@ -556,6 +580,7 @@ mod linux {
                     paths[i] = path;
                 }
             }
+            paths.extend(merged);
             Ok(paths)
         }
     }

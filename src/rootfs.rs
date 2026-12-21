@@ -242,6 +242,19 @@ impl Changes {
         self
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn deletion_only(store: &Store, layer: &Descriptor) -> Result<bool> {
+        let changes = Self::scan(store, layer)?;
+        Ok(changes
+            .entries
+            .iter()
+            .any(|(_, node, _)| *node == Node::Whiteout)
+            && changes
+                .entries
+                .iter()
+                .all(|(_, node, _)| matches!(node, Node::Dir | Node::Whiteout | Node::Opaque)))
+    }
+
     fn scan(store: &Store, d: &Descriptor) -> Result<Self> {
         let path = index_path(store, d)?;
         if let Ok(bytes) = fs::read(&path)
