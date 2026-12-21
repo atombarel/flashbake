@@ -2,24 +2,20 @@
 
 Flashbake targets Linux amd64 and arm64. The Ubuntu package installs the static executable at `/usr/bin/flashbake`, an AppArmor profile and the runtime dependencies. Installation requires an administrator. Run builds as an ordinary user.
 
-## Try it from this checkout
-
-The published v0.1.2 release has no deb. To package its verified Linux executable locally, run these commands from the repository root on Ubuntu.
+## Install from the release
 
 ```sh
 set -eu
-version=0.1.2
-name=flashbake-linux-$(dpkg --print-architecture)
-url=https://github.com/atombarel/flashbake/releases/download/v$version
+name=flashbake-linux-$(dpkg --print-architecture).deb
+url=https://github.com/atombarel/flashbake/releases/download/v0.1.3
 mkdir -p target/ubuntu
 curl -fsSL "$url/$name" -o "target/ubuntu/$name"
 curl -fsSL "$url/SHA256SUMS" -o target/ubuntu/SHA256SUMS
-(cd target/ubuntu && grep "  $name$" SHA256SUMS | sha256sum -c -)
-ci/package-deb.sh "$version" "target/ubuntu/$name"
-sudo apt install "./$name.deb"
+(cd target/ubuntu && grep -F "  $name" SHA256SUMS | sha256sum -c -)
+sudo apt install "./target/ubuntu/$name"
 ```
 
-For releases with deb assets, download the matching package and SHA256SUMS, verify the package checksum and run the last command. No APT repository is required.
+No APT repository is required. Run the following build from the Flashbake checkout.
 
 ## Verify the runtime
 
