@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -60,24 +60,17 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
       - uses: Swatinem/rust-cache@v2
       - name: Allow user namespaces for the sandboxed runtime
-        if: runner.os == 'Linux'
         run: |
           if ! unshare --user --mount true; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
-      # Linux and macOS compile different code, so lint on both.
       - run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Test
-        if: runner.os != 'Linux'
-        run: cargo test --locked
       # The pod runtime runs as root in its container, and its tests chown
       # files to other users. Run them as root, and everything else as the
       # runner user.
       - name: Test as the runner user
-        if: runner.os == 'Linux'
         run: cargo test --locked -- --skip rootfs::pod::tests
       - name: Test the pod runtime as root
-        if: runner.os == 'Linux'
         run: |
           sudo env "PATH=$PATH" "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
             cargo test --locked --lib rootfs::pod::tests
@@ -201,11 +194,16 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-fuzz
-      - run: cargo +nightly fuzz build
+      # The prebuilt cargo-fuzz defaults to the musl target it was built
+      # for, which has no sanitizer support. Use the host target of rustc.
+      - name: Select the host target
+        run: |
+          echo "FUZZ_TARGET=$(rustc +nightly -vV | sed -n 's/^host: //p')" >>"$GITHUB_ENV"
+      - run: cargo +nightly fuzz build --target "$FUZZ_TARGET"
       - name: Fuzz every target for one minute
         run: |
           for target in $(cargo +nightly fuzz list); do
-            cargo +nightly fuzz run "$target" -- -max_total_time=60 -rss_limit_mb=4096
+            cargo +nightly fuzz run --target "$FUZZ_TARGET" "$target" -- -max_total_time=60 -rss_limit_mb=4096
           done
       - uses: actions/upload-artifact@v4
         if: failure()

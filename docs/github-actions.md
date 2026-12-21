@@ -5,7 +5,7 @@ Flashbake has two actions, in the same way that Docker has `setup-buildx-action`
 - `atombarel/flashbake` builds a Dockerfile and pushes, loads or exports the image. Its inputs have the names of `docker/build-push-action`. It is the action listed on GitHub Marketplace.
 - `atombarel/flashbake/setup` only installs Flashbake and prepares the runner, for workflows that run `flashbake` themselves.
 
-Both run on Linux (amd64 and arm64) and macOS runners. On macOS, only Dockerfiles without `RUN` build. Pin the actions to a release tag: the tag also selects the Flashbake version.
+Both are tested on Linux runners, amd64 and arm64. macOS runners are not supported for now. Pin the actions to a release tag: the tag also selects the Flashbake version.
 
 ## Build and push
 

@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15]
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -32,13 +32,9 @@ jobs:
           RUNTIME: ${{ steps.setup.outputs.runtime }}
         run: |
           test "$(flashbake --version)" = "flashbake $VERSION"
-          if [[ "$RUNNER_OS" == Linux ]]; then test "$RUNTIME" = crun; fi
+          test "$RUNTIME" = crun
           mkdir -p "$RUNNER_TEMP/ctx"
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            printf 'FROM alpine:3.22\nRUN echo "built on $(uname -m)" > /built\n' > "$RUNNER_TEMP/ctx/Dockerfile"
-          else
-            printf 'FROM alpine:3.22\nCOPY Dockerfile /built\n' > "$RUNNER_TEMP/ctx/Dockerfile"
-          fi
+          printf 'FROM alpine:3.22\nRUN echo "built on $(uname -m)" > /built\n' > "$RUNNER_TEMP/ctx/Dockerfile"
       - id: build
         uses: ./
         with:
@@ -58,7 +54,7 @@ jobs:
           test -s "$RUNNER_TEMP/image.tar"
           # An empty local store, so a hit can only come from the GitHub cache.
           FLASHBAKE_CACHE="$RUNNER_TEMP/empty-store" flashbake build --cache-from "type=gha,scope=$SCOPE" -o "type=oci,dest=$RUNNER_TEMP/again.tar" "$RUNNER_TEMP/ctx" 2>&1 | tee build.log
-          if [[ "$RUNNER_OS" == Linux ]] && ! grep -q CACHED build.log; then
+          if ! grep -q CACHED build.log; then
             echo "::error::The run step did not reuse the GitHub Actions cache"
             exit 1
           fi
