@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+if [ "$1" = configure ] && aa-enabled --quiet && [ ! -e /etc/apparmor.d/disable/flashbake ]; then
+    apparmor_parser -r /etc/apparmor.d/flashbake
+fi

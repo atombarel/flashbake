@@ -45,19 +45,19 @@ To switch from `docker/build-push-action`, remove `docker/setup-buildx-action` a
 | Input | Default | Effect |
 |---|---|---|
 | `version` | the release of the action | A Flashbake version such as `0.1.1`, or `latest` |
-| `prepare-runtime` | `true` | On Linux, install `crun` and `uidmap` if they are missing and allow unprivileged user namespaces, so that `RUN` executes in its sandbox |
+| `prepare-runtime` | `true` | Check local namespace support through Flashbake without changing the runner |
 | `docker-shim` | `false` | Send `docker build` and `docker buildx build` to Flashbake. Other `docker` commands still run Docker |
 | `gha-cache` | `true` | Export `ACTIONS_RESULTS_URL` and `ACTIONS_RUNTIME_TOKEN`, so that `type=gha` works in `run` steps |
 
-The outputs are `version`, `path` and `runtime` (`crun` or `none`).
+The outputs are `version`, `path` and `runtime` (`crun`, `none` or `skipped`).
 
-The installer downloads the release binary, verifies it against `SHA256SUMS` and checks the version it reports. It keeps the binary in the tool cache of the runner, so a self-hosted runner downloads each version once.
+Setup prefers a matching `/usr/bin/flashbake`. Otherwise it downloads the release binary, verifies it against `SHA256SUMS` and checks the version it reports. It keeps the binary in the tool cache of the runner, so a self-hosted runner downloads each version once.
 
 ## How RUN executes on a runner
 
-On a GitHub-hosted Ubuntu runner, each `RUN` executes in its own `crun` container, in unprivileged user and mount namespaces. Ubuntu 24.04 restricts these namespaces with AppArmor, so the setup action sets `kernel.apparmor_restrict_unprivileged_userns=0` with `sudo`. The runner virtual machine is destroyed after the job.
+The current source never installs packages or changes sysctls from either action. Published v0.1.2 predates this change. For local `RUN`, provision the [Ubuntu package](ubuntu.md) before invoking either action. On persistent runners, install it once when preparing the runner image. On ephemeral runners, add an explicit installation step for a release that includes the package.
 
-A self-hosted runner without passwordless `sudo` must already have `crun` and unprivileged user namespaces. Otherwise the action warns, and only Dockerfiles without `RUN` build.
+The runtime check builds an empty scratch image in a temporary store to observe local runtime selection. A standalone `unshare` probe may fail even when Flashbake works. The check does not exercise every mount or UID mapping needed by a real build.
 
 In a job that runs in a `container:`, namespaces are usually forbidden. The in-place runtime works there if the container is disposable and you trust the Dockerfile as much as the job script: set `FLASHBAKE_RUNTIME=pod` and `FLASHBAKE_POD_EPHEMERAL=1`, after you read [the in-place runtime](pod-mode.md).
 

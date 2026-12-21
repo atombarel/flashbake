@@ -59,10 +59,14 @@ jobs:
           test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
           ci/smoke-pod.sh "$image" "$VERSION"
           cp target/pod-image/flashbake "flashbake-linux-$ARCH"
+          ci/package-deb.sh "$VERSION" "flashbake-linux-$ARCH"
+          ci/test-deb.sh "flashbake-linux-$ARCH.deb" "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: cli-linux-${{ matrix.arch }}
-          path: flashbake-linux-${{ matrix.arch }}
+          path: |
+            flashbake-linux-${{ matrix.arch }}
+            flashbake-linux-${{ matrix.arch }}.deb
           retention-days: 1
       - uses: actions/upload-artifact@v4
         with:
@@ -101,40 +105,8 @@ jobs:
           podman manifest push --all --digestfile digest localhost/flashbake-ci "docker://$image"
           echo "Published \`$image@$(cat digest)\`" >> "$GITHUB_STEP_SUMMARY"
 
-  macos:
-    runs-on: macos-15
-    strategy:
-      matrix:
-        include:
-          - target: aarch64-apple-darwin
-            arch: arm64
-          - target: x86_64-apple-darwin
-            arch: amd64
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Build macOS executable
-        env:
-          TARGET: ${{ matrix.target }}
-          ARCH: ${{ matrix.arch }}
-        run: |
-          rustup target add "$TARGET"
-          cargo build --locked --release --target "$TARGET"
-          cp "target/$TARGET/release/flashbake" "flashbake-macos-$ARCH"
-          if [[ "$ARCH" == arm64 ]]; then
-            ./flashbake-macos-arm64 build -o type=oci,dest=hello.tar examples/hello
-          else
-            lipo flashbake-macos-amd64 -verify_arch x86_64
-          fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cli-macos-${{ matrix.arch }}
-          path: flashbake-macos-${{ matrix.arch }}
-          retention-days: 1
-
   binaries:
-    needs: [build, macos]
+    needs: build
     runs-on: ubuntu-24.04
     permissions:
       contents: write

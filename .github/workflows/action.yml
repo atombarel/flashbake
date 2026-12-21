@@ -2,10 +2,10 @@ name: GitHub Action
 
 on:
   pull_request:
-    paths: [action.yml, setup/**, action/**, .github/workflows/action.yml]
+    paths: [action.yml, setup/**, action/**, packaging/**, ci/*deb.sh, .github/workflows/action.yml]
   push:
     branches: [main]
-    paths: [action.yml, setup/**, action/**, .github/workflows/action.yml]
+    paths: [action.yml, setup/**, action/**, packaging/**, ci/*deb.sh, .github/workflows/action.yml]
   workflow_dispatch:
 
 permissions:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        runner: [ubuntu-26.04, ubuntu-26.04-arm, ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     steps:
@@ -24,8 +24,21 @@ jobs:
         with:
           persist-credentials: false
       - run: node --test action/test/*.test.mjs
+      - id: download
+        uses: ./setup
+        with:
+          prepare-runtime: false
+      - name: Install and test the Ubuntu package
+        env:
+          VERSION: ${{ steps.download.outputs.version }}
+          BINARY: ${{ steps.download.outputs.path }}
+        run: |
+          ci/package-deb.sh "$VERSION" "$BINARY"
+          ci/test-deb.sh "flashbake-linux-$(dpkg --print-architecture).deb" "$VERSION"
       - id: setup
         uses: ./setup
+        with:
+          version: ${{ steps.download.outputs.version }}
       - name: Check the installed binary and runtime
         env:
           VERSION: ${{ steps.setup.outputs.version }}
@@ -60,6 +73,7 @@ jobs:
           fi
       - uses: ./setup
         with:
+          version: ${{ steps.download.outputs.version }}
           docker-shim: true
           prepare-runtime: false
       - name: Send docker buildx build to Flashbake

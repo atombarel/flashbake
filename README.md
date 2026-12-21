@@ -11,7 +11,7 @@ Flashbake reads a Dockerfile, executes it and pushes a standard OCI image to any
 - **Compatible.** Multi-stage builds, `RUN --mount`, `COPY --link`, heredocs, build arguments and the flags of `docker build`. It even answers to the name `docker`.
 - **Standard.** Registry push, OCI and Docker archives, multi-platform indexes, registry cache, SBOM and provenance.
 
-> **Status:** 0.1.2, experimental. Tested on Linux amd64 and arm64. On macOS, Flashbake builds Dockerfiles that have no `RUN`.
+> **Status:** 0.1.2, experimental. Tested on Linux amd64 and arm64.
 
 ## Benchmarks
 
@@ -32,7 +32,9 @@ Measured on 20 December 2026 at commit `83686fa`, on one node with 12 cores and 
 
 ## Quick start
 
-Install the Linux or macOS binary (Intel or ARM64) in `~/.local/bin`. The installer verifies the SHA-256 checksum and version before replacing an existing binary.
+**Ubuntu 26.04 and 24.04** — For builds with `RUN`, use the [Ubuntu package](docs/ubuntu.md). It installs `crun`, `uidmap` and the AppArmor profile for `/usr/bin/flashbake`. The script below installs only the executable.
+
+Install the Linux binary (Intel or ARM64) in `~/.local/bin`. The installer verifies the SHA-256 checksum and version before replacing an existing binary.
 
 ```sh
 curl -fsSL https://github.com/atombarel/flashbake/releases/latest/download/install.sh | sh
@@ -40,7 +42,7 @@ export PATH="$HOME/.local/bin:$PATH"
 flashbake --version
 ```
 
-To pin a version, replace `latest/download` with `download/v0.1.2`. You can also download the [binaries and checksums](https://github.com/atombarel/flashbake/releases/latest) separately. On macOS, Dockerfiles with `RUN` require a Linux worker.
+To pin a version, replace `latest/download` with `download/v0.1.2`. You can also download the [binaries and checksums](https://github.com/atombarel/flashbake/releases/latest) separately.
 
 ```sh
 git clone https://github.com/atombarel/flashbake.git
@@ -52,7 +54,7 @@ flashbake inspect demo:hello
 flashbake build --push -t registry.example.com/team/app:1.0 .
 ```
 
-The [example](examples/hello/Dockerfile) has no `RUN`, so it works on Linux and macOS with nothing else installed.
+The [example](examples/hello/Dockerfile) has no `RUN`, so it works on Linux with nothing else installed.
 
 ## GitHub Actions
 
@@ -70,7 +72,7 @@ The [example](examples/hello/Dockerfile) has no `RUN`, so it works on Linux and 
     cache-to: type=gha,mode=max
 ```
 
-The inputs have the names of `docker/build-push-action`, and no builder needs to start first. `RUN` executes in a sandbox on Linux runners. To run `flashbake` in your own steps, use `atombarel/flashbake/setup@v0.1.2`, which installs it and prepares the runner. Read [GitHub Actions](docs/github-actions.md).
+The inputs have the names of `docker/build-push-action`, and no builder needs to start first. `RUN` executes in a sandbox on Linux runners. To run `flashbake` in your own steps, use `atombarel/flashbake/setup@v0.1.2`, which installs it and checks the runner. Read [GitHub Actions](docs/github-actions.md).
 
 ## Kubernetes CI without a privileged pod
 
@@ -121,7 +123,7 @@ docker build -t app:dev .
 
 ```sh
 # Without root on a Linux machine: each RUN gets its own sandboxed container
-sudo apt-get install -y crun uidmap util-linux
+sudo apt install "./flashbake-linux-$(dpkg --print-architecture).deb"
 flashbake build -t app:dev .
 
 # One image index for two architectures
@@ -190,7 +192,7 @@ When Flashbake meets syntax it does not support and BuildKit is installed, it ha
 ## Build from source
 
 ```sh
-# The binary, on Linux or macOS
+# The binary, on Linux
 cargo build --release --locked
 
 # The static binary and the CI image, on Linux (needs musl-tools and Docker)

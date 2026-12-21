@@ -1,7 +1,7 @@
 // atombarel/flashbake: install Flashbake and prepare the runner for RUN.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { arch as cpu, platform, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -21,11 +21,10 @@ export function bundledVersion() {
 }
 
 export function assetName(os = platform(), machine = cpu()) {
-  const system = { linux: 'linux', darwin: 'macos' }[os];
   const arch = { x64: 'amd64', arm64: 'arm64' }[machine];
-  if (!system) throw new Error(`Flashbake runs on Linux and macOS runners, not ${os}`);
+  if (os !== 'linux') throw new Error(`Flashbake requires Linux, got ${os}`);
   if (!arch) throw new Error(`Flashbake has no release binary for ${machine}`);
-  return `flashbake-${system}-${arch}`;
+  return `flashbake-linux-${arch}`;
 }
 
 export function checksumFor(sums, name) {
@@ -90,6 +89,11 @@ export async function install(requested) {
   const name = assetName();
   let version = normalizeVersion(requested || bundledVersion());
   if (version === 'latest') version = await latestVersion();
+  // The Ubuntu profile attaches to this exact executable path.
+  const system = '/usr/bin/flashbake';
+  if (existsSync(system) && spawnSync(system, ['--version'], { encoding: 'utf8' }).stdout?.trim() === `flashbake ${version}`) {
+    return { version, path: system };
+  }
   const root = join(process.env.RUNNER_TOOL_CACHE || join(tmpdir(), 'flashbake-tools'), 'flashbake', version, name);
   const path = join(root, 'flashbake');
   if (existsSync(`${root}.complete`) && existsSync(path)) {
@@ -123,47 +127,24 @@ export async function install(requested) {
 
 const ok = (cmd, args, options) => spawnSync(cmd, args, { stdio: 'ignore', ...options }).status === 0;
 const has = (cmd) => ok('sh', ['-c', 'command -v "$1"', 'sh', cmd]);
-const namespaces = () => ok('unshare', ['--user', '--mount', 'true']);
 
-function privileged(args) {
-  const command = process.getuid?.() === 0 ? args : ['sudo', '-n', ...args];
-  core.info(`$ ${command.join(' ')}`);
-  const result = spawnSync(command[0], command.slice(1), { stdio: 'inherit' });
-  if (result.status !== 0) throw new Error(`${command.join(' ')} failed`);
-}
-
-// The sandboxed runtime runs each RUN in a crun container inside unprivileged
-// user and mount namespaces. Hosted Ubuntu runners have the namespaces but
-// AppArmor restricts them, and crun may be missing.
-export function prepareRuntime() {
-  if (platform() !== 'linux') {
-    core.notice('Flashbake builds Dockerfiles without RUN on this runner. RUN needs a Linux runner.');
-    return 'none';
-  }
-  const root = process.getuid?.() === 0;
-  const sudo = root || ok('sudo', ['-n', 'true']);
-  const missing = [['crun', 'crun'], ['newuidmap', 'uidmap']].filter(([cmd]) => !has(cmd)).map(([, pkg]) => pkg);
-  if (missing.length && sudo && has('apt-get')) {
-    core.group(`Install ${missing.join(' ')}`);
+// Probe through Flashbake itself. Standalone unshare is intentionally denied
+// on Ubuntu even when the packaged executable has permission to use it.
+export function prepareRuntime(path) {
+  if (has('crun') && has('unshare')) {
+    const dir = mkdtempSync(join(tmpdir(), 'flashbake-probe-'));
     try {
-      privileged(['apt-get', 'update', '-qq']);
-      privileged(['env', 'DEBIAN_FRONTEND=noninteractive', 'apt-get', 'install', '-y', '-qq', '--no-install-recommends', ...missing]);
+      writeFileSync(join(dir, 'Dockerfile'), 'FROM scratch\n');
+      const probe = spawnSync(path, ['build', '-o', 'type=oci,dest=image.tar', '.'], {
+        cwd: dir, encoding: 'utf8', timeout: 15000,
+        env: { PATH: process.env.PATH, HOME: dir, FLASHBAKE_CACHE: join(dir, 'cache') },
+      });
+      if (probe.status === 0 && probe.stderr.includes('[flashbake] runtime: crun')) return 'crun';
     } finally {
-      core.endGroup();
+      rmSync(dir, { recursive: true, force: true });
     }
   }
-  if (!namespaces() && sudo) {
-    const apparmor = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns';
-    if (existsSync(apparmor) && readFileSync(apparmor, 'utf8').trim() !== '0') {
-      privileged(['sysctl', '-q', '-w', 'kernel.apparmor_restrict_unprivileged_userns=0']);
-    }
-  }
-  if (namespaces() && has('crun')) return 'crun';
-  core.warning(
-    'Flashbake cannot start its RUN sandbox here: it needs crun and unprivileged user namespaces. ' +
-      'Dockerfiles without RUN still build. In a disposable job container you trust, ' +
-      'FLASHBAKE_RUNTIME=pod and FLASHBAKE_POD_EPHEMERAL=1 select the in-place runtime; read docs/pod-mode.md first.',
-  );
+  core.warning('Local RUN needs crun and usable user namespaces. On Ubuntu install the matching Flashbake .deb before setup. See docs/github-actions.md.');
   return 'none';
 }
 
@@ -192,8 +173,15 @@ let done;
 export async function setup({ version = '', runtime = true, shim = false, cache = true } = {}) {
   done ??= (async () => {
     const result = await install(version);
-    core.addPath(dirname(result.path));
-    result.runtime = runtime ? prepareRuntime() : 'skipped';
+    if (result.path === '/usr/bin/flashbake') {
+      // Do not move all of /usr/bin ahead of the job's configured toolchains.
+      const bin = mkdtempSync(join(process.env.RUNNER_TEMP || tmpdir(), 'flashbake-bin-'));
+      symlinkSync(result.path, join(bin, 'flashbake'));
+      core.addPath(bin);
+    } else {
+      core.addPath(dirname(result.path));
+    }
+    result.runtime = runtime ? prepareRuntime(result.path) : 'skipped';
     if (shim) dockerShim(result.path);
     if (cache) exposeCache();
     core.exportVariable('FLASHBAKE_ACTION_VERSION', result.version);

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { buildArgs } from '../build.mjs';
 import { splitList } from '../lib.mjs';
-import { assetName, bundledVersion, checksumFor, normalizeVersion } from '../setup.mjs';
+import { assetName, bundledVersion, checksumFor, normalizeVersion, prepareRuntime } from '../setup.mjs';
 
 const args = (inputs) => {
   const dir = mkdtempSync(join(tmpdir(), 'flashbake-action-test-'));
@@ -70,8 +70,9 @@ test('invalid inputs are refused', () => {
 
 test('release assets and checksums', () => {
   assert.equal(assetName('linux', 'x64'), 'flashbake-linux-amd64');
-  assert.equal(assetName('darwin', 'arm64'), 'flashbake-macos-arm64');
-  assert.throws(() => assetName('win32', 'x64'), /Linux and macOS/);
+  assert.equal(assetName('linux', 'arm64'), 'flashbake-linux-arm64');
+  assert.throws(() => assetName('darwin', 'arm64'), /requires Linux/);
+  assert.throws(() => assetName('win32', 'x64'), /requires Linux/);
   const hash = 'a'.repeat(64);
   assert.equal(checksumFor(`${hash}  flashbake-linux-amd64\n${'b'.repeat(64)}  install.sh\n`, 'flashbake-linux-amd64'), hash);
   assert.throws(() => checksumFor(`${hash}  other\n`, 'flashbake-linux-amd64'), /no single valid entry/);
@@ -82,4 +83,24 @@ test('versions', () => {
   assert.equal(normalizeVersion('latest'), 'latest');
   assert.throws(() => normalizeVersion('0.1'), /Invalid/);
   assert.match(bundledVersion(), /^\d+\.\d+\.\d+/);
+});
+
+test('runtime detection never provisions a restricted host', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'flashbake-test-'));
+  const original = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = original;
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const script = (name, body) => writeFileSync(join(dir, name), '#!/bin/sh\n' + body + '\n', { mode: 0o755 });
+  for (const name of ['sudo', 'apt-get', 'sysctl']) script(name, 'echo called >> "$(dirname "$0")/called"');
+  script('unshare', 'exit 1');
+  script('flashbake', 'echo "[flashbake] runtime: crun" >&2');
+  process.env.PATH = dir + ':/bin:/usr/bin';
+  const binary = join(dir, 'flashbake');
+  script('crun', 'exit 0');
+  assert.equal(prepareRuntime(binary), 'crun');
+  script('flashbake', 'exit 1');
+  assert.equal(prepareRuntime(binary), 'none');
+  assert.equal(existsSync(join(dir, 'called')), false);
 });

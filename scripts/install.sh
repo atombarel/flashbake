@@ -4,9 +4,8 @@ set -eu
 install_flashbake() {
     version='@VERSION@'
     case "$(uname -s)" in
-        Darwin) os=macos ;;
         Linux) os=linux ;;
-        *) echo "Flashbake requires Linux or macOS" >&2; exit 1 ;;
+        *) echo "Flashbake requires Linux" >&2; exit 1 ;;
     esac
     case "$(uname -m)" in
         arm64|aarch64) arch=arm64 ;;
