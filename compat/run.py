@@ -158,18 +158,43 @@ def probe_http(tag, token, port, case, log):
 def evaluate(engine, case, context, tmp, log, binary, target):
     token = uuid.uuid4().hex
     tag = "fb-compat:" + token
-    env = dict(os.environ, FLASHBAKE_ENGINE="native")
+    env = dict(os.environ, FLASHBAKE_ENGINE="native", FLASHBAKE_RUNTIME="crun")
     build = [binary, "build"] if engine == "native" else ["docker", "buildx", "build"]
+    pod = engine == "pod"
+    if pod:
+        # Never pass the Docker socket or mount the worker's filesystem.
+        exports = tmp / "exports"
+        exports.mkdir()
+        build = [
+            "docker",
+            "run",
+            "--rm",
+            "--name",
+            token + "-pod",
+            "-e",
+            "FLASHBAKE_RUNTIME=pod",
+            "-e",
+            "FLASHBAKE_ENGINE=native",
+            "-v",
+            f"{context.resolve()}:/flashbake/context:ro",
+            "-v",
+            f"{exports}:/exports",
+            os.environ.get("POD_IMAGE", "fb-pod:test"),
+            "flashbake",
+            "build",
+        ]
     project = PROJECTS.get(case.name, {})
     for arg in project.get("build_args", []):
         build.extend(["--build-arg", arg.format(arch=target.split("/")[1])])
     archive = tmp / "root.tar"
     cleanup = [["image", "rm", tag]]
+    if pod:
+        cleanup.insert(0, ["rm", "-fv", token + "-pod"])
     try:
         command(
             build
             + [
-                "--load",
+                "--output=type=docker,dest=/exports/image.tar" if pod else "--load",
                 "--platform",
                 target,
                 "--provenance=false",
@@ -178,12 +203,15 @@ def evaluate(engine, case, context, tmp, log, binary, target):
                 "--progress=plain",
                 "-t",
                 tag,
-                str(context),
+                "/flashbake/context" if pod else str(context),
             ],
             log,
             600,
             env,
         )
+        if pod:
+            command(["docker", "load", "-i", str(exports / "image.tar")], log, 180)
+            (exports / "image.tar").unlink()
         info = json.loads(command(["docker", "image", "inspect", tag], log))[0]
         built = f"{info.get('Os')}/{info.get('Architecture')}"
         if built != target:
@@ -243,10 +271,13 @@ def only_bytes_differ(diff):
     )
 
 
-def run(case, opts):
+def run(case, opts, runtime="crun", shared=None):
+    if shared is None:
+        shared = {}
     row = {
         "name": case.name,
         "suite": case.suite,
+        "builder": runtime,
         "platform": opts.platform,
         "paths": case.paths or ["/"],
         "runtime": bool(case.expected),
@@ -255,7 +286,9 @@ def run(case, opts):
     with tempfile.TemporaryDirectory() as work, (opts.out / (case.name + ".log")).open("w") as log:
         tmp = Path(work)
         try:
-            context = materialize(case, tmp, opts.platform)
+            if "context" not in shared:
+                shared["context"] = materialize(case, shared.get("work", tmp), opts.platform)
+            context = shared["context"]
         except (
             OSError,
             ValueError,
@@ -281,9 +314,18 @@ def run(case, opts):
                 row["sample"] = list(diff)[:10]
                 if case.suite != "official" or not only_bytes_differ(diff):
                     break
+            if engine == "buildkit" and "reference_failure" in shared:
+                return {**shared["reference_failure"], "builder": runtime}
+            if engine in shared:
+                value, seconds = shared[engine]
+                results.append(value)
+                row["seconds"][engine] = seconds
+                continue
             start = time.monotonic()
             try:
-                builder = "buildkit" if engine == "reference-repeat" else engine
+                builder = (
+                    ("pod" if runtime == "pod" else "native") if engine == "native" else "buildkit"
+                )
                 results.append(evaluate(builder, case, context, tmp, log, opts.bin, opts.platform))
             except (
                 OSError,
@@ -297,9 +339,13 @@ def run(case, opts):
                     row["error"] = f"BuildKit repeat failed: {error}"
                 else:
                     row.update(status=engine + "-error", error=str(error))
+                    if engine == "buildkit":
+                        shared["reference_failure"] = row
                 return row
             finally:
                 row["seconds"][engine] = round(time.monotonic() - start, 2)
+            if engine != "native":
+                shared[engine] = (results[-1], row["seconds"][engine])
         if len(results) == 3:
             repeated, repeated_files = results[2]
             variance = {**differences(ref, repeated), **differences(files, repeated_files)}
@@ -338,6 +384,7 @@ def main():
     parser.add_argument("--suite", default="all")
     parser.add_argument("--case", action="append")
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--runtime", choices=["crun", "pod", "both"], default="crun")
     parser.add_argument("--groups", action="store_true")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--shard", type=int, default=0)
@@ -362,17 +409,36 @@ def main():
         for case in selected:
             print(case.name)
         return
-    opts.out.mkdir(exist_ok=True, parents=True)
+    from argparse import Namespace
+    from contextlib import ExitStack
+
+    runtimes = ["crun", "pod"] if opts.runtime == "both" else [opts.runtime]
     failed = False
-    with (opts.out / "results.jsonl").open("w") as report:
+    with ExitStack() as stack:
+        reports = {}
+        for runtime in runtimes:
+            folder = opts.out / runtime if len(runtimes) > 1 else opts.out
+            folder.mkdir(exist_ok=True, parents=True)
+            reports[runtime] = stack.enter_context((folder / "results.jsonl").open("w"))
         for case in selected:
-            row = run(case, opts)
-            print(json.dumps(row), file=report, flush=True)
-            print(case.name, row["status"], row.get("sample", row.get("error", "")), flush=True)
-            if row["status"] == "pass":
-                (opts.out / (case.name + ".log")).unlink()
-            else:
-                failed = True
+            with tempfile.TemporaryDirectory() as work:
+                shared = {"work": Path(work)}
+                for runtime, report in reports.items():
+                    options = Namespace(**vars(opts))
+                    options.out = Path(report.name).parent
+                    row = run(case, options, runtime, shared)
+                    print(json.dumps(row), file=report, flush=True)
+                    print(
+                        runtime,
+                        case.name,
+                        row["status"],
+                        row.get("sample", row.get("error", "")),
+                        flush=True,
+                    )
+                    if row["status"] == "pass":
+                        (options.out / (case.name + ".log")).unlink()
+                    else:
+                        failed = True
     raise SystemExit(int(failed))
 
 

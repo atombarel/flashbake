@@ -14,12 +14,14 @@ from run import select
 BUILDKIT = "0.33.1"
 
 
-def aggregate(folder, selected, platforms):
+def aggregate(folder, selected, platforms, runtime=None):
     expected = {(p, c.name): c.suite for p in platforms for c in selected}
     found = {}
     for file in sorted(folder.rglob("results.jsonl")):
         for line in file.read_text().splitlines():
             row = json.loads(line)
+            if runtime and row.get("builder", "crun") != runtime:
+                continue
             key = row["platform"], row["name"]
             if key not in expected or key in found or expected[key] != row["suite"]:
                 raise ValueError(f"unexpected or duplicate result: {key}")
@@ -30,7 +32,7 @@ def aggregate(folder, selected, platforms):
     ]
 
 
-def render(rows, revision):
+def render(rows, revision, runtime=None):
     from upstream import PROJECTS
 
     e = html.escape
@@ -52,7 +54,7 @@ def render(rows, revision):
     def score(names):
         return f"{sum(map(passed, names))} / {len(names)}"
 
-    title = f"Flashbake · {score(official)} official images · {score(projects)} projects · {score(checks)} checks · {revision[:10]}"
+    title = f"Flashbake {runtime or ''} · {score(official)} official images · {score(projects)} projects · {score(checks)} checks · {revision[:10]}"
     summary = [
         f"## {title}",
         "",
@@ -211,6 +213,12 @@ def render(rows, revision):
     generated = datetime.datetime.now(datetime.UTC).strftime("%d %b %Y, %H:%M UTC")
 
     data = {
+        "RUNTIME": runtime or "native",
+        "SWITCH": (
+            '<a href="../">View crun</a>' if runtime == "pod" else '<a href="pod/">View pod</a>'
+        )
+        if runtime
+        else "",
         "REV": e(revision[:10]),
         "COMMIT": e(revision),
         "BUILDKIT": BUILDKIT,
@@ -232,13 +240,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
     parser.add_argument("--out", type=Path, default=Path("target/compat-report"))
+    parser.add_argument("--runtime", choices=["crun", "pod"])
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--platform", action="append", required=True)
     parser.add_argument("--suite", default="all")
     parser.set_defaults(case=None, shard=0, shards=1)
     args = parser.parse_args()
-    rows = aggregate(args.folder, select(args), args.platform)
-    page, summary = render(rows, os.getenv("GITHUB_SHA", "local"))
+    rows = aggregate(args.folder, select(args), args.platform, args.runtime)
+    page, summary = render(rows, os.getenv("GITHUB_SHA", "local"), args.runtime)
     args.out.mkdir(exist_ok=True, parents=True)
     (args.out / "index.html").write_text(page)
     (args.out / "results.json").write_text(json.dumps(rows, indent=2))

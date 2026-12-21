@@ -156,6 +156,31 @@ class CompatibilityTests(unittest.TestCase):
         self.assertNotEqual(digest(1), digest(1, code=b"other"))
         self.assertNotEqual(digest(1, name="/data"), digest(2, name="/data"))
 
+    def test_runtimes_share_only_the_reference(self):
+        from unittest.mock import patch
+
+        from run import run
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / "Dockerfile").write_text("FROM scratch")
+            case = Case("sample", "official")
+            opts = Namespace(out=root, platform="linux/amd64", bin="test")
+            shared = {"work": root}
+            with (
+                patch("run.materialize", return_value=root) as prepare,
+                patch("run.evaluate", return_value=({}, {})) as evaluate,
+            ):
+                rows = [run(case, opts, r, shared) for r in ("crun", "pod")]
+            prepare.assert_called_once()
+            self.assertEqual(
+                [x.args[0] for x in evaluate.call_args_list], ["buildkit", "native", "pod"]
+            )
+            (root / "results.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+            for runtime in ["crun", "pod"]:
+                results = aggregate(root, [case], [opts.platform], runtime)
+                self.assertEqual(results[0]["builder"], runtime)
+
     def test_reference_repeat(self):
         from unittest.mock import patch
 

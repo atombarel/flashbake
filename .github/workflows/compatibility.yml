@@ -35,7 +35,15 @@ jobs:
       - id: matrix
         run: echo "groups=$(python3 compat/run.py --groups $PROFILE)" >> "$GITHUB_OUTPUT"
       - run: python3 -m unittest discover -s compat
-      - run: cargo build --locked --release --config profile.release.lto=false
+      - name: Build static native CLI for both runtimes
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y musl-tools cmake
+          target="$(uname -m)-unknown-linux-musl"
+          rustup target add "$target"
+          env "CC_${target//-/_}=musl-gcc" cargo build --locked --release --target "$target" --config profile.release.lto=false
+          mkdir -p target/release
+          cp "target/$target/release/flashbake" target/release/
       - uses: actions/upload-artifact@v4
         with:
           name: binary-${{ matrix.runner }}
@@ -50,7 +58,7 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
         group: ${{ fromJSON(needs.build.outputs.groups) }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
@@ -76,7 +84,8 @@ jobs:
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             unshare --user --mount true
           fi
-      - name: Run both engines
+          docker buildx build --load -t fb-pod:test -f ci/Dockerfile.pod target/release
+      - name: Compare crun and disposable pod against one BuildKit reference
         env:
           GROUP: ${{ matrix.group }}
           FLASHBAKE_RUNTIME: crun
@@ -90,7 +99,7 @@ jobs:
             if [[ "$PROFILE" == "--quick" ]]; then shards=4; fi
             args=(--suite projects --shards "$shards" --shard "${GROUP#project}")
           fi
-          python3 compat/run.py "${args[@]}" $PROFILE
+          python3 compat/run.py --runtime both "${args[@]}" $PROFILE
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -113,7 +122,15 @@ jobs:
         with:
           pattern: results-*
           path: results
-      - run: python3 compat/report.py results --platform linux/amd64 --platform linux/arm64 $PROFILE
+      - name: Render both runtime reports
+        run: |
+          status=0
+          for runtime in crun pod; do
+            dest=target/compat-report
+            if [[ "$runtime" == pod ]]; then dest+=/pod; fi
+            python3 compat/report.py results --runtime "$runtime" --out "$dest" --platform linux/amd64 --platform linux/arm64 $PROFILE || status=1
+          done
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
