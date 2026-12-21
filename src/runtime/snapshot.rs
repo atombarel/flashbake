@@ -1,5 +1,5 @@
 use crate::context::{Hardlinks, Item};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
@@ -98,6 +98,29 @@ impl Snapshot {
         Ok(state)
     }
 
+    // Layer importers may create an implicit parent as root:root 0755,
+    // shadowing the lower directory. Include non-default ancestors even
+    // when only their children changed. Visit each directory once.
+    fn retain_parents(
+        &self,
+        root: &Path,
+        rel: &Path,
+        seen: &mut HashSet<PathBuf>,
+        parents: &mut Vec<Item>,
+    ) -> Result<()> {
+        for p in rel.ancestors().skip(1) {
+            if p.as_os_str().is_empty() || seen.contains(p) {
+                break;
+            }
+            seen.insert(p.to_owned());
+            let stamp = self.paths.get(p).context("missing pod parent")?;
+            if stamp.ids != (0, 0) || stamp.mode & 0o7777 != 0o755 {
+                parents.push(Item::from_disk(&root.join(p), p.to_owned(), None, None)?);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn pod_changes(
         mut self,
         root: &Path,
@@ -107,6 +130,8 @@ impl Snapshot {
             paths: HashMap::with_capacity(self.paths.len()),
         };
         let mut items = Vec::new();
+        let mut seen = HashSet::new();
+        let mut parents = Vec::new();
         let mut links = Hardlinks::new();
         walk(root, excluded, |path, rel, meta| {
             let stamp = Stamp::new(&meta);
@@ -131,6 +156,10 @@ impl Snapshot {
             {
                 self.paths.insert(rel.to_owned(), old);
             }
+            next.retain_parents(root, rel, &mut seen, &mut parents)?;
+            if meta.is_dir() {
+                seen.insert(rel.to_owned());
+            }
             let mut item = Item::with_metadata(path, rel.to_path_buf(), None, None, &meta)?;
             item.deduplicate(&mut links);
             items.push(item);
@@ -143,10 +172,13 @@ impl Snapshot {
             if path.parent().is_some_and(|p| self.paths.contains_key(p)) {
                 continue;
             }
+            next.retain_parents(root, path, &mut seen, &mut parents)?;
             let mut name = OsString::from(".wh.");
             name.push(path.file_name().unwrap());
             deleted.push(Item::whiteout(path.with_file_name(name)));
         }
+        // The ascent collected children before parents.
+        deleted.extend(parents.into_iter().rev());
         deleted.extend(items);
         Ok((deleted, next))
     }
@@ -228,6 +260,35 @@ mod tests {
     }
 
     #[test]
+    fn pod_preserves_unchanged_private_parents_for_writes_and_whiteouts() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for dir in ["private", "cache"] {
+            fs::create_dir(root.join(dir)).unwrap();
+            fs::set_permissions(root.join(dir), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        fs::write(root.join("cache/old"), "old").unwrap();
+        let before = Snapshot::baseline(root, &[]).unwrap();
+        fs::remove_file(root.join("cache/old")).unwrap();
+        fs::write(root.join("private/a"), "a").unwrap();
+        fs::write(root.join("private/b"), "b").unwrap();
+        let (items, after) = before.pod_changes(root, &[]).unwrap();
+        let entries = serde_json::to_value(items).unwrap();
+        for dir in ["private", "cache"] {
+            let matching: Vec<_> = entries
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|v| v["path"] == dir)
+                .collect();
+            assert_eq!(matching.len(), 1);
+            assert_eq!(matching[0]["mode"], 0o700);
+        }
+        assert!(after.pod_changes(root, &[]).unwrap().0.is_empty());
+    }
+
+    #[test]
     fn pod_changes_are_deterministic_and_pick_the_first_visited_hardlink() {
         let temp = tree();
         let root = temp.path();
@@ -244,6 +305,8 @@ mod tests {
         let items: Vec<serde_json::Value> = items
             .iter()
             .map(|i| serde_json::to_value(i).unwrap())
+            // Non-root workers also emit unchanged parent directories.
+            .filter(|i| i["source"] != "Directory" || i["path"] == "opt")
             .collect();
         let paths: Vec<&str> = items.iter().map(|i| i["path"].as_str().unwrap()).collect();
         // Whiteouts first and sorted, collapsed to the deleted subtree.

@@ -167,6 +167,7 @@
     "quick": false,
     "paths": [
       "/usr/src/wordpress",
+      "/var/www/html",
       "/usr/local/bin/docker-entrypoint.sh",
       "/usr/local/etc/php"
     ],
