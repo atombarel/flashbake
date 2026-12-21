@@ -154,7 +154,7 @@ footer a{color:var(--muted)}
 
 <section class="intro">
   <h1>BuildKit compatibility · {{RUNTIME}}</h1>{{SWITCH}}
-  <p>Native Flashbake and BuildKit {{BUILDKIT}} build the same pinned sources. A case passes when filesystems, image config and runtime probes match on every architecture. Times are native / BuildKit and include export, inspection and probes.</p>
+  <p>Native Flashbake and BuildKit {{BUILDKIT}} build the same pinned sources. Scores require matching scoped files, image config and probes on every architecture. Expand each row for additional layer differences. Times are native / BuildKit and include export, inspection and probes.</p>
   <div class="verdict">{{VERDICT}}<small>· {{PLATFORMS}} · {{GENERATED}}</small></div>
 </section>
 
@@ -165,7 +165,7 @@ footer a{color:var(--muted)}
   <input type="search" aria-label="Filter results" placeholder="Search projects, stacks, repositories…" autocomplete="off">
   <div class="seg" role="group" aria-label="Status filter">
     <button type="button" data-filter="all" aria-pressed="true">All<span>{{TOTAL}}</span></button>
-    <button type="button" data-filter="fail" aria-pressed="false">Failing<span>{{FAILING}}</span></button>
+    <button type="button" data-filter="fail" aria-pressed="false">Review<span>{{FAILING}}</span></button>
   </div>
   <select aria-label="Sort rows">
     <option value="status">Failures first</option>

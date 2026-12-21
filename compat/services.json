@@ -222,7 +222,11 @@
       "-ec",
       "redis-server --port 0 --unixsocket /tmp/redis.sock --daemonize yes --dir /tmp\nuntil redis-cli -s /tmp/redis.sock ping >/dev/null 2>&1; do sleep .1; done\nredis-cli -s /tmp/redis.sock INCRBY key 42\necho counter=$(redis-cli -s /tmp/redis.sock GET key)\nredis-cli -s /tmp/redis.sock shutdown nosave"
     ],
-    "user": "redis"
+    "user": "redis",
+    "variable_binaries": [
+      "/usr/local/bin/redis-server",
+      "/usr/local/bin/redis-cli"
+    ]
   },
   "official-memcached": {
     "label": "Memcached",
@@ -505,6 +509,9 @@
       "SETGID",
       "NET_BIND_SERVICE",
       "DAC_OVERRIDE"
+    ],
+    "variable_binaries": [
+      "/usr/local/apache2/bin/httpd"
     ]
   },
   "official-tomcat": {

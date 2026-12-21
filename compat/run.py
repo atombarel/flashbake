@@ -46,7 +46,20 @@ def metadata(image):
     }
 
 
+def blocking(row):
+    # Only reviewed, compiled artifacts with a matching repeat-build variance
+    # are warnings. Missing files and metadata differences never qualify.
+    return row["status"] != "pass" and not (
+        row["status"] == "variable" and row.get("known_variance") is True
+    )
+
+
 def file_digest(stream, name):
+    if name.startswith("/usr/local/rustup/toolchains/") and name.endswith(
+        "/lib/rustlib/components"
+    ):
+        # rustup writes a list in installation order. Keep duplicates.
+        return hashlib.sha256(b"".join(sorted(stream.readlines()))).hexdigest()
     if "/__pycache__/" in name and name.endswith(".pyc"):
         # PEP 552 timestamp-based caches embed the source mtime at bytes 8..11.
         # Preserve the flags, source size, code, and all hash-based pyc headers.
@@ -412,6 +425,11 @@ def run(case, opts, runtime="crun", shared=None):
             if only_bytes_differ(variance) and diff.keys() <= variance.keys():
                 row.update(
                     status="variable",
+                    known_variance=bool(
+                        case.expected
+                        and diff.keys()
+                        <= set(PROJECTS.get(case.name, {}).get("variable_binaries", []))
+                    ),
                     error="BuildKit also produced different bytes on the same paths in a second uncached build. Exact parity is unverified.",
                 )
     return row
@@ -497,7 +515,7 @@ def main():
                         "differences"
                     ):
                         (options.out / (case.name + ".log")).unlink()
-                    elif row["status"] != "pass":
+                    elif blocking(row):
                         failed = True
     raise SystemExit(int(failed))
 

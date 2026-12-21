@@ -181,6 +181,20 @@ class CompatibilityTests(unittest.TestCase):
                 results = aggregate(root, [case], [opts.platform], runtime)
                 self.assertEqual(results[0]["builder"], runtime)
 
+    def test_variance_gate(self):
+        from run import blocking, file_digest
+
+        self.assertTrue(blocking({"status": "variable"}))
+        self.assertTrue(blocking({"status": "diff", "known_variance": True}))
+        self.assertFalse(blocking({"status": "variable", "known_variance": True}))
+        path = "/usr/local/rustup/toolchains/stable/lib/rustlib/components"
+
+        def components(data):
+            return file_digest(io.BytesIO(data), path)
+
+        self.assertEqual(components(b"a\nb\n"), components(b"b\na\n"))
+        self.assertNotEqual(components(b"a\nb\n"), components(b"a\na\nb\n"))
+
     def test_reference_repeat(self):
         from unittest.mock import patch
 

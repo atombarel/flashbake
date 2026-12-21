@@ -8,7 +8,7 @@ import json
 import os
 from pathlib import Path
 
-from run import select
+from run import blocking, select
 
 # Keep in step with the BuildKit image pinned in .github/workflows/compatibility.yml.
 BUILDKIT = "0.33.1"
@@ -128,6 +128,8 @@ def render(rows, revision, runtime=None):
             for key, title in (("native", "Native"), ("buildkit", "BuildKit")):
                 if seconds.get(key):
                     facts.append((title, duration(seconds[key])))
+            if row.get("known_variance"):
+                facts.append(("CI verdict", "Warning · runtime passed, binary equality unverified"))
             if audit := row.get("layer_check"):
                 facts.append(
                     (
@@ -217,6 +219,7 @@ def render(rows, revision, runtime=None):
 
     speeds = [r for n in groups if (r := ratio(n))]
     failing = sum(not passed(n) for n in groups)
+    errors = sum(any(blocking(r) for r in results.values()) for results in groups.values())
     stats = [
         stat("official", "Official images", official),
         stat("projects", "Projects", projects),
@@ -226,7 +229,7 @@ def render(rows, revision, runtime=None):
         median = sorted(speeds)[len(speeds) // 2]
         stats.append(f"<span><b>{median:.1f}×</b>Median speed-up</span>")
     if failing:
-        verdict = f'<span class="bad">{failing} of {len(groups)} cases failing</span>'
+        verdict = f"<span>{errors} failing · {failing - errors} with known build variance</span>"
     else:
         verdict = f'<span class="ok">All {len(groups)} cases pass</span>'
     sections = (
@@ -279,4 +282,4 @@ if __name__ == "__main__":
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
             out.write(summary)
-    raise SystemExit(int(any(r["status"] != "pass" for r in rows)))
+    raise SystemExit(int(any(blocking(r) for r in rows)))
