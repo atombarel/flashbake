@@ -7,7 +7,7 @@ Flashbake targets Linux amd64 and arm64. The Ubuntu package installs the static 
 ```sh
 set -eu
 name=flashbake-linux-$(dpkg --print-architecture).deb
-url=https://github.com/atombarel/flashbake/releases/download/v0.1.3
+url=https://github.com/atombarel/flashbake/releases/download/v0.1.4
 mkdir -p target/ubuntu
 curl -fsSL "$url/$name" -o "target/ubuntu/$name"
 curl -fsSL "$url/SHA256SUMS" -o target/ubuntu/SHA256SUMS

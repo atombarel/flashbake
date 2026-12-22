@@ -11,7 +11,7 @@ Flashbake reads a Dockerfile, executes it and pushes a standard OCI image to any
 - **Compatible.** Multi-stage builds, `RUN --mount`, `COPY --link`, heredocs, build arguments and the flags of `docker build`. It even answers to the name `docker`.
 - **Standard.** Registry push, OCI and Docker archives, multi-platform indexes, registry cache, SBOM and provenance.
 
-> **Status:** 0.1.3, experimental. Tested on Linux amd64 and arm64.
+> **Status:** 0.1.4, experimental. Tested on Linux amd64 and arm64.
 
 ## Benchmarks
 
@@ -42,7 +42,7 @@ export PATH="$HOME/.local/bin:$PATH"
 flashbake --version
 ```
 
-To pin a version, replace `latest/download` with `download/v0.1.3`. You can also download the [binaries and checksums](https://github.com/atombarel/flashbake/releases/latest) separately.
+To pin a version, replace `latest/download` with `download/v0.1.4`. You can also download the [binaries and checksums](https://github.com/atombarel/flashbake/releases/latest) separately.
 
 ```sh
 git clone https://github.com/atombarel/flashbake.git
@@ -64,7 +64,7 @@ The [example](examples/hello/Dockerfile) has no `RUN`, so it works on Linux with
     registry: ghcr.io
     username: ${{ github.actor }}
     password: ${{ secrets.GITHUB_TOKEN }}
-- uses: atombarel/flashbake@v0.1.3
+- uses: atombarel/flashbake@v0.1.4
   with:
     push: true
     tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
@@ -72,11 +72,11 @@ The [example](examples/hello/Dockerfile) has no `RUN`, so it works on Linux with
     cache-to: type=gha,mode=max
 ```
 
-The inputs have the names of `docker/build-push-action`, and no builder needs to start first. `RUN` executes in a sandbox on Linux runners. To run `flashbake` in your own steps, use `atombarel/flashbake/setup@v0.1.3`, which installs it and checks the runner. Read [GitHub Actions](docs/github-actions.md).
+The inputs have the names of `docker/build-push-action`, and no builder needs to start first. `RUN` executes in a sandbox on Linux runners. To run `flashbake` in your own steps, use `atombarel/flashbake/setup@v0.1.4`, which installs it and checks the runner. Read [GitHub Actions](docs/github-actions.md).
 
 ## Kubernetes CI without a privileged pod
 
-This replaces a Docker-in-Docker service or a Kaniko job. Set `FLASHBAKE_CI_IMAGE` to `ghcr.io/atombarel/flashbake:0.1.3-ci`. The GitLab job then needs no service, no socket and no special runner setting.
+This replaces a Docker-in-Docker service or a Kaniko job. Set `FLASHBAKE_CI_IMAGE` to `ghcr.io/atombarel/flashbake:0.1.4-ci`. The GitLab job then needs no service, no socket and no special runner setting.
 
 ```yaml
 build-image:
@@ -173,7 +173,7 @@ When Flashbake meets syntax it does not support and BuildKit is installed, it ha
 
 ## Limits
 
-- **Experimental.** Version 0.1.3 targets trusted, single-user environments.
+- **Experimental.** Version 0.1.4 targets trusted, single-user environments.
 - **In-place runtime.** One platform per job. No CPU or memory limit per `RUN`: `--memory`, `--cpus` and `--device` are refused, and the limits of the container apply. `RUN` instructions of different stages run one after the other. `RUN --mount` is emulated: a cache mount is a directory moved in and out, a bind mount is a copy.
 - **macOS and Windows.** macOS is a development host only: `RUN` needs Linux. Flashbake writes the layers of Windows images but cannot run their commands.
 - **Not bit-identical to BuildKit.** Image content is equivalent, but digests, history and timestamps differ. Flashbake has its own cache keys and cannot read a BuildKit cache.

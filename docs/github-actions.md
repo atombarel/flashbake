@@ -23,7 +23,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: atombarel/flashbake@v0.1.3
+      - uses: atombarel/flashbake@v0.1.4
         with:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
@@ -33,12 +33,12 @@ jobs:
 
 The build action installs Flashbake if no earlier step did. Flashbake reads the credentials that `docker/login-action` writes to `~/.docker/config.json`. The tags and labels of `docker/metadata-action` work as they do with `docker/build-push-action`.
 
-To switch from `docker/build-push-action`, remove `docker/setup-buildx-action` and replace `docker/build-push-action@v6` with `atombarel/flashbake@v0.1.3`. The `context`, `file`, `tags`, `labels`, `push`, `load`, `platforms`, `target`, `build-args`, `build-contexts`, `outputs`, `cache-from`, `cache-to`, `secrets`, `secret-files`, `secret-envs`, `ssh`, `provenance`, `sbom`, `annotations`, `no-cache` and `pull` inputs keep their meaning. The `imageid`, `digest` and `metadata` outputs too. Read [action.yml](../action.yml) for the full list.
+To switch from `docker/build-push-action`, remove `docker/setup-buildx-action` and replace `docker/build-push-action@v6` with `atombarel/flashbake@v0.1.4`. The `context`, `file`, `tags`, `labels`, `push`, `load`, `platforms`, `target`, `build-args`, `build-contexts`, `outputs`, `cache-from`, `cache-to`, `secrets`, `secret-files`, `secret-envs`, `ssh`, `provenance`, `sbom`, `annotations`, `no-cache` and `pull` inputs keep their meaning. The `imageid`, `digest` and `metadata` outputs too. Read [action.yml](../action.yml) for the full list.
 
 ## Run Flashbake yourself
 
 ```yaml
-      - uses: atombarel/flashbake/setup@v0.1.3
+      - uses: atombarel/flashbake/setup@v0.1.4
       - run: flashbake build --push -t "ghcr.io/$GITHUB_REPOSITORY:$GITHUB_SHA" --cache-to type=gha,mode=max .
 ```
 
