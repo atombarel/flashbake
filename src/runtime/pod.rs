@@ -262,10 +262,14 @@ pub(crate) fn batch(
 }
 
 // Gzip ISIZE is modulo 4 GiB. This is a capacity estimate, not a quota.
-fn check_space(store: &Store, layers: &[crate::store::Descriptor]) -> Result<()> {
+// `staged` bytes of these layers are already on the root filesystem.
+fn check_space(store: &Store, layers: &[crate::store::Descriptor], staged: u64) -> Result<()> {
     use std::os::unix::fs::FileExt;
     let stat = nix::sys::statvfs::statvfs("/")?;
-    let available = stat.blocks_available().saturating_mul(stat.fragment_size());
+    let available = stat
+        .blocks_available()
+        .saturating_mul(stat.fragment_size())
+        .saturating_add(staged);
     let mut estimate = 0u64;
     for layer in layers {
         let size = if layer.media_type.ends_with("gzip") && layer.size >= 4 {
@@ -288,7 +292,10 @@ impl State {
     fn command(&mut self, store: &Store, image: &Image, run: &Run) -> Result<Vec<Item>> {
         // Only a miss reaches this point. Start the shared decode of large
         // layers now, then fetch whatever is still remote in parallel.
-        rootfs::pod::defer(store, image);
+        if self.layers.is_empty() {
+            rootfs::pod::defer(store, image, true);
+        }
+        rootfs::pod::wait(store, image);
         super::materialize(store, image, std::slice::from_ref(run))?;
         let root = Path::new("/");
         let excluded = exclusions(store)?;
@@ -323,10 +330,19 @@ impl State {
                 rootfs::remove_filtered(root, Path::new(""), &excluded)?;
             }
             let start = if delta { common } else { 0 };
-            check_space(store, &layers[start..])?;
+            let staged = if delta {
+                rootfs::pod::unstage();
+                0
+            } else {
+                rootfs::pod::defer(store, image, true);
+                rootfs::pod::wait(store, image);
+                rootfs::pod::reserve(image)
+            };
+            check_space(store, &layers[start..], staged)?;
             if !delta && let Some(state) = rootfs::pod::install(store, image, &excluded)? {
                 state
             } else {
+                rootfs::pod::unstage();
                 for (i, layer) in layers.iter().enumerate().skip(start) {
                     rootfs::extract_pod(store, layer, &excluded, i == 0)
                         .with_context(|| format!("extracting {}", layer.digest))?;
@@ -334,6 +350,9 @@ impl State {
                 Snapshot::baseline(root, &excluded)?
             }
         };
+        // The command can reach /flashbake: a `find / -exec chmod` would change
+        // files waiting there for another stage.
+        rootfs::pod::unstage();
         // Splitting links before the RUN would also change what it sees
         // (link counts, `cp -a`, `tar`), so keep them and warn instead.
         let shared = before.hardlink_groups();

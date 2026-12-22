@@ -4,7 +4,7 @@ use crate::{
     context::{ContextFiles, Copy, Ignore, Item},
     mounts::{Kind, Mount},
     platform::Platform,
-    registry,
+    registry::{self, Prefetch},
     rootfs::{Catalog, absolute, stage_files},
     runtime::{Executor, Run},
     store::{Image, Layer, key},
@@ -413,6 +413,8 @@ struct Builder<'a> {
     gzip_level: Option<u8>,
     platform: &'a Platform,
     inputs: &'a crate::sources::Inputs,
+    /// Bases that pod mode indexes while they download, in Dockerfile order.
+    pod_bases: Vec<(String, String)>,
 }
 
 impl Builder<'_> {
@@ -430,6 +432,7 @@ impl Builder<'_> {
             no_cache: self.no_cache,
             gzip_level: self.gzip_level,
             platform: self.platform,
+            pod_bases: self.pod_bases.clone(),
         }
     }
 
@@ -456,7 +459,7 @@ impl Builder<'_> {
                 self.options.pull,
                 cli::offline(),
                 self.options.docker_source,
-                self.prefetch(runs, platform).then_some(&self.executor),
+                self.prefetch(name, runs, platform),
             )?
         };
         *pinned = Some(image.clone());
@@ -466,11 +469,27 @@ impl Builder<'_> {
     /// Stream base layers into worker snapshots while they download. That is
     /// only worth it when a RUN will execute: a lazy push keeps the base remote
     /// whenever a cache record could still satisfy every RUN.
-    fn prefetch(&self, runs: bool, platform: &Platform) -> bool {
+    fn prefetch(&self, name: &str, runs: bool, platform: &Platform) -> Option<Prefetch<'_>> {
         let store = self.files.store;
-        runs && crate::runtime::local_oci()
+        if crate::runtime::use_pod() {
+            let platform = platform.to_string();
+            return self
+                .pod_bases
+                .iter()
+                .position(|(n, p)| n == name && *p == platform)
+                .map(|i| Prefetch {
+                    executor: &self.executor,
+                    first: i == 0,
+                });
+        }
+        (runs
+            && crate::runtime::local_oci()
             && platform.os == "linux"
-            && (!store.lazy_push || self.no_cache || !store.may_hit())
+            && (!store.lazy_push || self.no_cache || !store.may_hit()))
+        .then_some(Prefetch {
+            executor: &self.executor,
+            first: false,
+        })
     }
 
     fn build_run(
@@ -1229,11 +1248,21 @@ fn plan<'a, 'src: 'a>(
     let mut runs = vec![false; stages.len()];
     let mut child_runs = vec![false; stages.len()];
     let mut deps = vec![BTreeSet::new(); stages.len()];
+    // At most one base is prepared for the pod root. It ends with this solve,
+    // or here if the plan is rejected.
     #[cfg(all(
         target_os = "linux",
         any(target_arch = "x86_64", target_arch = "aarch64")
     ))]
-    let mut preparation = None;
+    let preparation = {
+        struct Preparation;
+        impl Drop for Preparation {
+            fn drop(&mut self) {
+                crate::rootfs::pod::finish();
+            }
+        }
+        Preparation
+    };
     let mut initial = vec![None; stages.len()];
     let mut triggers = vec![Vec::<String>::new(); stages.len()];
     let mut uncached = vec![opts.no_cache; stages.len()];
@@ -1290,8 +1319,26 @@ fn plan<'a, 'src: 'a>(
     let width = wave_width.into_iter().max().unwrap_or(1);
     let worker_count = if width > 1 { width.min(jobs) } else { 1 };
     executor.configure(worker_count, transient);
+    // The first RUN stage normally takes the pod root first. Files prepared
+    // for a later stage would not survive the commands of an earlier one.
+    let mut pod_bases = Vec::new();
+    if crate::runtime::use_pod() {
+        for &i in &static_used {
+            if static_runs[i]
+                && stage_id(&names[..i], &bases[i]).is_none()
+                && (uncached[i] || !store.may_hit())
+            {
+                let a = flag(&stages[i].from.options, "platform")
+                    .map(|p| expand(p, &globals, escape)?.parse::<Platform>())
+                    .transpose()?;
+                let a = a.as_ref().unwrap_or(platform);
+                pod_bases.push((bases[i].clone(), a.to_string()));
+            }
+        }
+    }
     let b = Builder {
         executor,
+        pod_bases,
         bases: Arc::default(),
         jobs: worker_count,
         transient,
@@ -1375,14 +1422,6 @@ fn plan<'a, 'src: 'a>(
             }
             let mut stage = Stage::new(b.base(base, a, runs[i])?)?;
             store.steps.base(&stage.image.layers);
-            #[cfg(all(
-                target_os = "linux",
-                any(target_arch = "x86_64", target_arch = "aarch64")
-            ))]
-            if runs[i] && preparation.is_none() && (uncached[i] || !store.may_hit()) {
-                // Otherwise the first RUN miss starts it (rootfs::pod::defer).
-                preparation = crate::rootfs::pod::prepare(store, &stage.image);
-            }
             let inherited = &stage.image.config["config"]["OnBuild"];
             if !inherited.is_null() {
                 for raw in inherited.as_array().context("invalid base OnBuild")? {
@@ -1431,6 +1470,25 @@ fn plan<'a, 'src: 'a>(
         }
         used.extend(&deps[i]);
     }
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    let mut first = true;
+    #[cfg(all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    ))]
+    for (i, stage) in initial.iter().enumerate() {
+        // Otherwise the first RUN miss starts it.
+        if let Some(stage) = stage
+            && runs[i]
+            && (uncached[i] || !store.may_hit())
+        {
+            crate::rootfs::pod::defer(store, &stage.image, first);
+            first = false;
+        }
+    }
     let last_run: Vec<usize> = stages
         .iter()
         .enumerate()
@@ -1451,20 +1509,6 @@ fn plan<'a, 'src: 'a>(
             any(target_arch = "x86_64", target_arch = "aarch64")
         ))]
         let _preparation = preparation;
-        // A preparation started by the first RUN miss ends with this solve.
-        #[cfg(all(
-            target_os = "linux",
-            any(target_arch = "x86_64", target_arch = "aarch64")
-        ))]
-        let _deferred = {
-            struct Deferred;
-            impl Drop for Deferred {
-                fn drop(&mut self) {
-                    crate::rootfs::pod::finish();
-                }
-            }
-            Deferred
-        };
         // Keep a stage on the pod root through its last RUN. Other workers
         // can still resolve inputs and perform COPY before and after that span.
         let pod_turn = std::sync::Mutex::new(());

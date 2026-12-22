@@ -1,12 +1,17 @@
-//! Index base layers without touching the job root, then stream them into /.
+//! Index base layers without touching the job root, then install them into /.
 //! A cache hit can cancel the indexing. Only the RUN owner may install.
 //!
-//! Neither pass spools an uncompressed tar: the store usually lives on a
-//! network volume while / is the container overlay, so a spooled tar costs a
-//! full extra write and read of every base layer, and keeps both copies in
-//! the job's page cache. The index pass decodes each layer once to learn its
-//! entries. The install pass decodes again, but writes only the entries that
-//! survive in the flattened image, straight from the decoder.
+//! The index pass decodes each layer once, while it downloads if possible. It
+//! learns the entries and writes regular files under /flashbake, which is on
+//! the same overlay as /. The install pass then only renames the files that
+//! survive in the flattened image. No file is installed before its layer
+//! matches its diff ID.
+//!
+//! Staged files are an optimization. Without enough space, on another
+//! filesystem, or once a RUN could have touched them, the install pass decodes
+//! the layer again and writes the surviving files straight from the decoder.
+//! Neither path spools an uncompressed tar: the store usually lives on a
+//! network volume, so that would cost a full extra write and read.
 use super::*;
 use crate::runtime::snapshot::Snapshot;
 use sha2::{Digest, Sha256};
@@ -18,7 +23,7 @@ use std::{
     },
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
 };
@@ -30,7 +35,122 @@ struct Indexed {
     links: HashMap<PathBuf, PathBuf>,
     // A verified uncompressed tar left by an older version of this code.
     raw: Option<fs::File>,
+    // Taken by the first install.
+    staged: Mutex<Option<Staged>>,
 }
+
+/// A private directory on the filesystem of the job root.
+struct Area {
+    dir: tempfile::TempDir,
+    // Cleared for good before a command runs.
+    live: AtomicBool,
+    left: AtomicU64,
+    used: AtomicU64,
+}
+
+impl Area {
+    // Leave most of the free space to the commands and other stages.
+    fn open(root: &Path, parent: &Path) -> Option<Arc<Self>> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = fs::symlink_metadata(parent).ok()?;
+        if !meta.is_dir() || meta.dev() != fs::metadata(root).ok()?.dev() {
+            return None;
+        }
+        let stat = nix::sys::statvfs::statvfs(root).ok()?;
+        let free = stat.blocks_available().saturating_mul(stat.fragment_size());
+        Some(Arc::new(Self {
+            dir: tempfile::Builder::new()
+                .prefix(".stage-")
+                .tempdir_in(parent)
+                .ok()?,
+            live: AtomicBool::new(true),
+            left: AtomicU64::new(free / 4),
+            used: AtomicU64::new(0),
+        }))
+    }
+
+    fn live(&self) -> bool {
+        self.live.load(Ordering::Acquire)
+    }
+
+    fn close(&self) {
+        if self.live.swap(false, Ordering::AcqRel) {
+            // A writer can race with the removal. Dropping the directory
+            // removes what is left, and nothing reads it any more.
+            let _ = fs::remove_dir_all(self.dir.path());
+        }
+    }
+}
+
+/// The regular files of one layer, complete with owner, mode, time and
+/// attributes, under numeric names.
+struct Staged {
+    area: Arc<Area>,
+    dir: tempfile::TempDir,
+    names: HashMap<PathBuf, u64>,
+}
+
+impl Staged {
+    fn new(area: &Arc<Area>) -> Option<Self> {
+        if !area.live() {
+            return None;
+        }
+        Some(Self {
+            area: area.clone(),
+            dir: tempfile::tempdir_in(area.dir.path()).ok()?,
+            names: HashMap::new(),
+        })
+    }
+
+    fn file(&self, id: u64) -> PathBuf {
+        self.dir.path().join(id.to_string())
+    }
+
+    fn add(
+        &mut self,
+        path: &Path,
+        entry: &mut tar::Entry<'_, impl Read>,
+        attrs: &crate::metadata::Attributes,
+        buffer: &mut Vec<u8>,
+    ) -> Result<PathBuf> {
+        let size = entry.size();
+        let cost = size.saturating_add(4096);
+        ensure!(self.area.live(), "staging closed");
+        self.area
+            .left
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                n.checked_sub(cost)
+            })
+            .map_err(|_| anyhow::anyhow!("staging full"))?;
+        self.area.used.fetch_add(size, Ordering::Relaxed);
+        let id = self.names.len() as u64;
+        let target = self.file(id);
+        let mut file = fs::File::create_new(&target)?;
+        copy(entry, &mut file, size, buffer)?;
+        drop(file);
+        let info = FileInfo::read(entry.header())?;
+        finish_entry(&target, &Node::File, &info, Some(attrs))?;
+        self.names.insert(path.to_owned(), id);
+        Ok(target)
+    }
+}
+
+fn copy(
+    input: &mut impl Read,
+    file: &mut fs::File,
+    mut left: u64,
+    buffer: &mut Vec<u8>,
+) -> Result<()> {
+    buffer.resize(1 << 20, 0);
+    while left > 0 {
+        let n = left.min(buffer.len() as u64) as usize;
+        input.read_exact(&mut buffer[..n])?;
+        file.write_all(&buffer[..n])?;
+        left -= n as u64;
+    }
+    Ok(())
+}
+
 struct Slot {
     layer: Descriptor,
     diff: String,
@@ -40,17 +160,24 @@ struct Slot {
 struct Plan {
     slots: Vec<Slot>,
     cancel: AtomicBool,
+    area: Option<Arc<Area>>,
 }
-static ACTIVE: Mutex<Option<Arc<Plan>>> = Mutex::new(None);
-pub(crate) struct Preparation(Option<std::thread::JoinHandle<()>>);
+static ACTIVE: Mutex<Vec<Arc<Plan>>> = Mutex::new(Vec::new());
+
+struct Preparation {
+    plan: Arc<Plan>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
 
 impl Drop for Preparation {
     fn drop(&mut self) {
-        if let Some(plan) = ACTIVE.lock().unwrap().take() {
-            plan.cancel.store(true, Ordering::Relaxed);
-        }
+        ACTIVE
+            .lock()
+            .unwrap()
+            .retain(|p| !Arc::ptr_eq(p, &self.plan));
+        self.plan.cancel.store(true, Ordering::Relaxed);
         // A cancelled reader must release its store lease before returning.
-        if let Some(worker) = self.0.take() {
+        if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
@@ -72,72 +199,155 @@ fn slots(image: &Image) -> Vec<Slot> {
         .collect()
 }
 
-pub(crate) fn prepare(store: &Store, image: &Image) -> Option<Preparation> {
+fn prepare(store: &Store, image: &Image, staged: bool) -> Option<Preparation> {
     if !crate::runtime::use_pod() || !image.layers.iter().any(|d| d.size >= 16 << 20) {
-        return None;
-    }
-    let mut active = ACTIVE.lock().unwrap();
-    if active.is_some() {
         return None;
     }
     let plan = Arc::new(Plan {
         slots: slots(image),
         cancel: AtomicBool::new(false),
+        area: staged
+            .then(|| Area::open(Path::new("/"), Path::new("/flashbake")))
+            .flatten(),
     });
     let worker = plan.clone();
+    // Downloads mostly wait for the network, even on a small machine.
+    let threads = if image.layers.iter().any(|d| store.is_remote(d)) {
+        crate::parallel::cores().max(4)
+    } else {
+        crate::parallel::cores()
+    };
     let store = store.clone();
-    let thread = std::thread::Builder::new()
+    let worker = std::thread::Builder::new()
         .spawn(move || {
             let _elapsed = crate::timing::start("prepare pod layers");
             // Each layer is one sequential decoder. Index all of them at once.
-            let _ = crate::parallel::try_for_each(
-                worker.slots.iter(),
-                crate::parallel::cores(),
-                |slot| {
-                    worker.get(&store, slot);
-                    Ok(())
-                },
-            );
+            let _ = crate::parallel::try_for_each(worker.slots.iter(), threads, |slot| {
+                worker.get(&store, slot);
+                Ok(())
+            });
         })
         .ok()?;
-    *active = Some(plan);
-    Some(Preparation(Some(thread)))
+    ACTIVE.lock().unwrap().push(plan.clone());
+    Some(Preparation {
+        plan,
+        worker: Some(worker),
+    })
 }
 
-// A preparation started by the first RUN miss. It lives until the solve ends,
-// like the eager one owned by the frontend plan.
-static DEFERRED: Mutex<Option<Preparation>> = Mutex::new(None);
+// Started by the pull, by the frontend plan or by a RUN miss. They live until
+// the solve ends.
+static PREPARATIONS: Mutex<Vec<Preparation>> = Mutex::new(Vec::new());
 
-/// Start decoding large layers once a RUN actually misses the cache, so a
-/// fully cached solve never decompresses its base. At most one plan runs.
-pub(crate) fn defer(store: &Store, image: &Image) {
-    if ACTIVE.lock().unwrap().is_some() {
-        return;
-    }
-    let mut slot = DEFERRED.lock().unwrap();
-    if slot.is_none() {
-        *slot = prepare(store, image);
+/// Start decoding the large layers of a base that a RUN needs, unless a plan
+/// already covers them. A fully cached solve never gets here. Stage files only
+/// for the base that takes the root before any other command runs.
+pub(crate) fn defer(store: &Store, image: &Image, staged: bool) {
+    let mut preparations = PREPARATIONS.lock().unwrap();
+    if active(image).is_none()
+        && let Some(preparation) = prepare(store, image, staged)
+    {
+        preparations.push(preparation);
     }
 }
 
-/// Cancel and join a deferred preparation at the end of a solve.
+fn active(image: &Image) -> Option<Arc<Plan>> {
+    let covers = |plan: &&Arc<Plan>| {
+        plan.slots.len() <= image.layers.len()
+            && plan
+                .slots
+                .iter()
+                .zip(&image.layers)
+                .all(|(s, d)| s.layer == *d)
+    };
+    ACTIVE
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(covers)
+        .max_by_key(|p| p.slots.len())
+        .cloned()
+}
+
+/// Wait until the plan of this image has downloaded and indexed its layers.
+pub(crate) fn wait(store: &Store, image: &Image) {
+    if let Some(plan) = active(image) {
+        for slot in &plan.slots {
+            plan.get(store, slot);
+        }
+    }
+}
+
+/// Index a base while it downloads. If a layer is still missing afterwards,
+/// drop the plan so that another attempt or another mirror starts afresh.
+pub(crate) fn prefetch(store: &Store, image: &Image, staged: bool) {
+    defer(store, image, staged);
+    wait(store, image);
+    if image.layers.iter().any(|d| store.is_remote(d))
+        && let Some(plan) = active(image)
+    {
+        let mut preparations = PREPARATIONS.lock().unwrap();
+        if let Some(i) = preparations
+            .iter()
+            .position(|p| Arc::ptr_eq(&p.plan, &plan))
+        {
+            let failed = preparations.swap_remove(i);
+            drop(preparations);
+            drop(failed);
+        }
+    }
+}
+
+/// Bytes already staged for an install of this image. Files staged for any
+/// other image are removed: the coming RUN would invalidate them.
+pub(crate) fn reserve(image: &Image) -> u64 {
+    let plan = active(image);
+    let plans = ACTIVE.lock().unwrap().clone();
+    for other in plans {
+        if plan.as_ref().is_none_or(|p| !Arc::ptr_eq(p, &other))
+            && let Some(area) = &other.area
+        {
+            area.close();
+        }
+    }
+    plan.as_ref()
+        .and_then(|p| p.area.as_ref())
+        .filter(|a| a.live())
+        .map_or(0, |a| a.used.load(Ordering::Relaxed))
+}
+
+/// Remove staged files and never use them again. This must happen before a
+/// command starts, since a RUN can modify anything under /flashbake.
+pub(crate) fn unstage() {
+    let plans = ACTIVE.lock().unwrap().clone();
+    for area in plans.iter().filter_map(|p| p.area.as_ref()) {
+        area.close();
+    }
+}
+
+/// Cancel and join every preparation at the end of a solve.
 pub(crate) fn finish() {
-    let preparation = DEFERRED.lock().unwrap().take();
-    drop(preparation);
+    let preparations = std::mem::take(&mut *PREPARATIONS.lock().unwrap());
+    for preparation in &preparations {
+        preparation.plan.cancel.store(true, Ordering::Relaxed);
+    }
+    drop(preparations);
 }
 
 impl Plan {
     fn get<'a>(&self, store: &Store, slot: &'a Slot) -> Option<&'a Indexed> {
         slot.data
-            .get_or_init(|| index(store, slot, &self.cancel).ok())
+            .get_or_init(|| index(store, slot, &self.cancel, self.area.as_ref()).ok())
             .as_ref()
     }
 }
 
 // Catalog and RUN share a single decode, including on cold jobs.
 pub(super) fn prepared(store: &Store, d: &Descriptor) -> Option<Changes> {
-    let plan = ACTIVE.lock().unwrap().clone()?;
-    let slot = plan.slots.iter().find(|s| s.layer == *d)?;
+    let plans = ACTIVE.lock().unwrap().clone();
+    let (plan, slot) = plans
+        .iter()
+        .find_map(|p| Some((p, p.slots.iter().find(|s| s.layer == *d)?)))?;
     Some(plan.get(store, slot)?.changes.clone())
 }
 
@@ -171,8 +381,12 @@ impl Read for At<'_> {
 // Like Store::reader, but keeps the blob descriptor for page cache advice.
 fn decoder(store: &Store, d: &Descriptor) -> Result<(Box<dyn Read + Send>, fs::File)> {
     let file = fs::File::open(store.path(d)?)?;
-    let reader = BufReader::with_capacity(256 * 1024, file.try_clone()?);
-    let reader: Box<dyn Read + Send> = if d.media_type.ends_with("gzip") {
+    Ok((decode(d, file.try_clone()?)?, file))
+}
+
+fn decode(d: &Descriptor, input: impl Read + Send + 'static) -> Result<Box<dyn Read + Send>> {
+    let reader = BufReader::with_capacity(256 * 1024, input);
+    Ok(if d.media_type.ends_with("gzip") {
         Box::new(flate2::bufread::MultiGzDecoder::new(reader))
     } else if d.media_type.ends_with("zstd") {
         Box::new(zstd::Decoder::with_buffer(reader)?)
@@ -183,8 +397,7 @@ fn decoder(store: &Store, d: &Descriptor) -> Result<(Box<dyn Read + Send>, fs::F
             d.media_type
         );
         Box::new(reader)
-    };
-    Ok((reader, file))
+    })
 }
 
 // Clean blob pages are reclaimable, but they still count towards the job's
@@ -195,7 +408,14 @@ fn release(file: &fs::File) {
 }
 
 // Parse one layer and hash every byte of it, including the tar padding.
-fn scan(reader: impl Read, layer: &Descriptor, cancel: &AtomicBool) -> Result<(Indexed, String)> {
+// Losing the staged files is never an error.
+fn scan(
+    reader: impl Read,
+    layer: &Descriptor,
+    cancel: &AtomicBool,
+    mut staged: Option<Staged>,
+) -> Result<(Indexed, String)> {
+    let mut buffer = Vec::new();
     let mut tar = tar::Archive::new(Hashing {
         inner: reader,
         hash: Sha256::new(),
@@ -227,7 +447,27 @@ fn scan(reader: impl Read, layer: &Descriptor, cancel: &AtomicBool) -> Result<(I
             !attrs.keys().any(|k| k.starts_with("system.posix_acl")),
             "ordered ACL"
         );
-        changes.record(path, &mut entry, None, attrs)?;
+        let whiteout = path
+            .file_name()
+            .is_some_and(|n| n.as_encoded_bytes().starts_with(b".wh."));
+        let mut unpacked = None;
+        if kind.is_file()
+            && !whiteout
+            && let Some(files) = &mut staged
+        {
+            match files.add(&path, &mut entry, &attrs, &mut buffer) {
+                Ok(target) => unpacked = Some(target),
+                Err(e) => {
+                    // The entry may be partly consumed, and the catalog
+                    // needs the whole account file.
+                    if changes.account(&path).is_some() {
+                        return Err(e);
+                    }
+                    staged = None;
+                }
+            }
+        }
+        changes.record(path, &mut entry, unpacked.as_deref(), attrs)?;
     }
     let mut rest = tar.into_inner();
     std::io::copy(&mut rest, &mut std::io::sink())?;
@@ -236,11 +476,17 @@ fn scan(reader: impl Read, layer: &Descriptor, cancel: &AtomicBool) -> Result<(I
         files,
         links,
         raw: None,
+        staged: Mutex::new(staged),
     };
     Ok((indexed, hex::encode(rest.hash.finalize())))
 }
 
-fn index(store: &Store, slot: &Slot, cancel: &AtomicBool) -> Result<Indexed> {
+fn index(
+    store: &Store,
+    slot: &Slot,
+    cancel: &AtomicBool,
+    area: Option<&Arc<Area>>,
+) -> Result<Indexed> {
     check(cancel)?;
     let d = &slot.layer;
     let expected = crate::store::hex_digest(&slot.diff)?;
@@ -257,7 +503,7 @@ fn index(store: &Store, slot: &Slot, cancel: &AtomicBool) -> Result<Indexed> {
         && meta.len() <= 2 << 30
     {
         let reader = BufReader::with_capacity(256 * 1024, At(&file, 0));
-        match scan(reader, d, cancel) {
+        match scan(reader, d, cancel, None) {
             Ok((mut indexed, digest)) if digest == expected => {
                 indexed.raw = Some(file);
                 return Ok(indexed);
@@ -268,10 +514,27 @@ fn index(store: &Store, slot: &Slot, cancel: &AtomicBool) -> Result<Indexed> {
             }
         }
     }
-    let (reader, _) = decoder(store, d)?;
-    let (indexed, digest) = scan(reader, d, cancel)?;
-    ensure!(digest == expected, "incorrect layer diff ID");
-    Ok(indexed)
+    let pass = |reader, staged| {
+        let (indexed, digest) = scan(reader, d, cancel, staged)?;
+        ensure!(digest == expected, "incorrect layer diff ID");
+        Ok(indexed)
+    };
+    let stage = || area.and_then(Staged::new);
+    if let Some(indexed) = store.stream(d, |input| pass(decode(d, input)?, stage()))? {
+        return Ok(indexed);
+    }
+    check(cancel)?;
+    match pass(decoder(store, d)?.0, stage()) {
+        // The staging area may have closed or filled up inside an account file.
+        Err(_)
+            if area
+                .is_some_and(|a| !a.live() || a.left.load(Ordering::Relaxed) < ACCOUNT_LIMIT)
+                && !cancel.load(Ordering::Relaxed) =>
+        {
+            pass(decoder(store, d)?.0, None)
+        }
+        result => result,
+    }
 }
 
 // Fold whiteouts before entries in each layer. Ambiguous replacements
@@ -348,18 +611,9 @@ pub(crate) fn install(
     image: &Image,
     excluded: &[PathBuf],
 ) -> Result<Option<Snapshot>> {
-    let Some(plan) = ACTIVE.lock().unwrap().clone() else {
+    let Some(plan) = active(image) else {
         return Ok(None);
     };
-    if plan.slots.len() > image.layers.len()
-        || !plan
-            .slots
-            .iter()
-            .zip(&image.layers)
-            .all(|(s, d)| s.layer == *d)
-    {
-        return Ok(None);
-    }
     let extra = slots(image);
     let slots: Vec<&Slot> = plan
         .slots
@@ -469,14 +723,7 @@ fn stream<'a>(
         }
         let target = root.join(path);
         let mut file = fs::File::create_new(&target)?;
-        buffer.resize(1 << 20, 0);
-        let mut remaining = size;
-        while remaining > 0 {
-            let n = remaining.min(buffer.len() as u64) as usize;
-            entry.read_exact(&mut buffer[..n])?;
-            file.write_all(&buffer[..n])?;
-            remaining -= n as u64;
-        }
+        copy(&mut entry, &mut file, size, &mut buffer)?;
         drop(file);
         installed.push((path, finish_entry(&target, &Node::File, info, attrs)?));
     }
@@ -489,6 +736,40 @@ fn stream<'a>(
         release(&blob);
     }
     Ok(installed)
+}
+
+// Move the surviving files of one layer into place. A rename changes ctime, so
+// sample the metadata afterwards.
+fn adopt<'a>(
+    root: &Path,
+    layer: &'a Indexed,
+    staged: &Staged,
+    wanted: HashMap<&'a Path, &'a FileInfo>,
+) -> Result<Installed<'a>> {
+    let mut wanted: Vec<_> = wanted.into_iter().collect();
+    wanted.sort_unstable_by_key(|(p, _)| *p);
+    let installed = Mutex::new(Vec::with_capacity(wanted.len()));
+    crate::parallel::try_for_each(wanted.chunks(256), crate::parallel::cores(), |batch| {
+        let mut done = Vec::with_capacity(batch.len());
+        for (path, info) in batch {
+            let id = staged.names.get(*path).context("missing staged file")?;
+            let (source, target) = (staged.file(*id), root.join(path));
+            let meta = match fs::rename(&source, &target) {
+                Ok(()) => fs::symlink_metadata(&target)?,
+                Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+                    fs::copy(&source, &target)?;
+                    finish_entry(&target, &Node::File, info, layer.changes.attrs.get(*path))?
+                }
+                Err(e) => {
+                    return Err(e).with_context(|| format!("installing /{}", path.display()));
+                }
+            };
+            done.push((*path, meta));
+        }
+        installed.lock().unwrap().extend(done);
+        Ok(())
+    })?;
+    Ok(installed.into_inner().unwrap())
 }
 
 // Write every surviving regular file. Layers decode in parallel: winners
@@ -634,13 +915,26 @@ fn place(
     for (p, _, _, _, meta) in symlinks {
         state.record(p, &meta.unwrap());
     }
-    let work = slots
-        .iter()
-        .zip(layers)
-        .zip(regular)
-        .filter(|(_, wanted)| !wanted.is_empty())
-        .map(|((slot, layer), wanted)| (*slot, *layer, wanted))
-        .collect();
+    let mut work = Vec::new();
+    for ((slot, layer), wanted) in slots.iter().zip(layers).zip(regular) {
+        let staged = layer.staged.lock().unwrap().take();
+        if wanted.is_empty() {
+            continue;
+        }
+        if let Some(staged) = staged.filter(|s| s.area.live()) {
+            for (p, meta) in adopt(root, layer, &staged, wanted)? {
+                state.record(p, &meta);
+            }
+            if let Some(blob) = store
+                .and_then(|s| s.path(&slot.layer).ok())
+                .and_then(|p| fs::File::open(p).ok())
+            {
+                release(&blob);
+            }
+        } else {
+            work.push((*slot, *layer, wanted));
+        }
+    }
     for (p, meta) in files(store, root, work)? {
         state.record(p, &meta);
     }
@@ -708,6 +1002,7 @@ mod tests {
             files,
             links: HashMap::new(),
             raw: None,
+            staged: Default::default(),
         }
     }
 
@@ -890,6 +1185,8 @@ mod tests {
         fs::create_dir_all(root.path().join("flashbake/store")).unwrap();
         fs::create_dir_all(root.path().join("mnt/vol")).unwrap();
         fs::write(root.path().join("mnt/vol/data"), "volume").unwrap();
+        // Two roots can be created on either side of a second boundary.
+        restore_time(&root.path().join("mnt/vol/data"), 5).unwrap();
         root
     }
 
@@ -922,12 +1219,16 @@ mod tests {
     }
 
     fn indexed<'a>(store: &Store, slots: &'a [Slot]) -> Vec<&'a Indexed> {
+        staged(store, slots, None)
+    }
+
+    fn staged<'a>(store: &Store, slots: &'a [Slot], area: Option<&Arc<Area>>) -> Vec<&'a Indexed> {
         let cancel = AtomicBool::new(false);
         slots
             .iter()
             .map(|s| {
                 s.data
-                    .get_or_init(|| Some(index(store, s, &cancel).unwrap()))
+                    .get_or_init(|| Some(index(store, s, &cancel, area).unwrap()))
                     .as_ref()
                     .unwrap()
             })
@@ -1016,6 +1317,175 @@ mod tests {
         assert!(items.is_empty(), "{}", items.len());
     }
 
+    fn area(root: &Path) -> Arc<Area> {
+        Area::open(root, &root.join("flashbake")).unwrap()
+    }
+
+    fn installed(store: &Store, slots: &[Slot], layers: &[&Indexed], root: &Path) -> Snapshot {
+        let refs: Vec<&Slot> = slots.iter().collect();
+        place(Some(store), root, &refs, layers, &excluded())
+            .unwrap()
+            .expect("flattened install")
+    }
+
+    /// Install with the second decode, the reference for staged installs.
+    fn decoded(raws: &[Vec<u8>]) -> Vec<String> {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let slots: Vec<_> = raws.iter().map(|raw| publish(&store, raw)).collect();
+        let layers = indexed(&store, &slots);
+        let root = mounted_root();
+        installed(&store, &slots, &layers, root.path());
+        describe(root.path())
+    }
+
+    fn has_staged(layer: &Indexed) -> bool {
+        layer.staged.lock().unwrap().is_some()
+    }
+
+    #[test]
+    fn a_staged_install_matches_a_second_decode_without_reading_the_blobs() {
+        let raws = image();
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let slots: Vec<_> = raws.iter().map(|raw| publish(&store, raw)).collect();
+        let root = mounted_root();
+        let area = area(root.path());
+        let layers = staged(&store, &slots, Some(&area));
+        assert!(layers.iter().all(|l| has_staged(l)));
+        assert!(
+            layers[0]
+                .changes
+                .users
+                .as_deref()
+                .unwrap()
+                .contains("/bin/sh")
+        );
+        for slot in &slots {
+            fs::remove_file(store.root.join(slot.layer.path().unwrap())).unwrap();
+        }
+        let state = installed(&store, &slots, &layers, root.path());
+        area.close();
+        drop(area);
+        assert_eq!(describe(root.path()), decoded(&raws));
+        let baseline = Snapshot::baseline(root.path(), &excluded()).unwrap();
+        assert!(state == baseline);
+    }
+
+    #[test]
+    fn staged_files_are_never_installed_after_a_command() {
+        let raws = image();
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let slots: Vec<_> = raws.iter().map(|raw| publish(&store, raw)).collect();
+        let root = mounted_root();
+        let area = area(root.path());
+        let layers = staged(&store, &slots, Some(&area));
+        // What `RUN find / -type f -exec ...` in another stage would do.
+        for entry in walkdir::WalkDir::new(area.dir.path()) {
+            let entry = entry.unwrap();
+            if entry.file_type().is_file() {
+                fs::write(entry.path(), "tampered").unwrap();
+            }
+        }
+        area.close();
+        assert!(!area.dir.path().exists());
+        assert!(Staged::new(&area).is_none());
+        installed(&store, &slots, &layers, root.path());
+        assert_eq!(describe(root.path()), decoded(&raws));
+    }
+
+    #[test]
+    fn a_full_staging_area_falls_back_per_layer() {
+        let raws = image();
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let slots: Vec<_> = raws.iter().map(|raw| publish(&store, raw)).collect();
+        // Too small for the account file, then for a later file of the base.
+        for room in [0, 100_000] {
+            let root = mounted_root();
+            let area = area(root.path());
+            area.left.store(room, Ordering::Relaxed);
+            let fresh: Vec<_> = raws.iter().map(|raw| publish(&store, raw)).collect();
+            let layers = staged(&store, &fresh, Some(&area));
+            assert!(!has_staged(layers[0]));
+            assert!(
+                layers[0]
+                    .changes
+                    .users
+                    .as_deref()
+                    .unwrap()
+                    .contains("/bin/sh")
+            );
+            assert_eq!(has_staged(layers[2]), room > 0);
+            installed(&store, &slots, &layers, root.path());
+            drop(area);
+            assert_eq!(describe(root.path()), decoded(&raws));
+        }
+    }
+
+    #[test]
+    fn a_wrong_layer_leaves_no_staged_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let mut slot = publish(&store, &image()[0]);
+        slot.diff = format!("sha256:{}", "0".repeat(64));
+        let root = mounted_root();
+        let area = area(root.path());
+        assert!(index(&store, &slot, &AtomicBool::new(false), Some(&area)).is_err());
+        assert_eq!(fs::read_dir(area.dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn remote_layers_are_staged_while_they_download_once() {
+        let raws = image();
+        // A retry closes the stream, and the local blob then replaces it.
+        for busy in [0, 1] {
+            let server = crate::store::fixture::Registry::start(std::time::Duration::ZERO);
+            let origin = tempfile::tempdir().unwrap();
+            let origin = Store::locked_in(origin.path(), false).unwrap();
+            let slots: Vec<_> = raws.iter().map(|raw| publish(&origin, raw)).collect();
+            let temp = tempfile::tempdir().unwrap();
+            let store = Store::locked_in(temp.path(), false).unwrap();
+            for slot in &slots {
+                let blob = fs::read(origin.root.join(slot.layer.path().unwrap())).unwrap();
+                assert_eq!(server.blob(&slot.layer.media_type, &blob), slot.layer);
+                store.remote(&slot.layer, &server.reference());
+            }
+            server.counters.busy.store(busy, Ordering::SeqCst);
+            let root = mounted_root();
+            let area = area(root.path());
+            let layers = staged(&store, &slots, Some(&area));
+            assert_eq!(server.downloads(), slots.len() + busy);
+            assert!(slots.iter().all(|s| store.has(&s.layer).unwrap()));
+            assert!(layers.iter().all(|l| has_staged(l)));
+            installed(&store, &slots, &layers, root.path());
+            drop(area);
+            assert_eq!(describe(root.path()), decoded(&raws));
+        }
+    }
+
+    #[test]
+    fn a_corrupt_download_is_never_staged() {
+        let server = crate::store::fixture::Registry::start(std::time::Duration::ZERO);
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::locked_in(temp.path(), false).unwrap();
+        let raw = &image()[0];
+        let mut slot = publish(&store, raw);
+        fs::remove_file(store.root.join(slot.layer.path().unwrap())).unwrap();
+        // The uncompressed content is right, but not the blob digest.
+        let served = server.blob(&slot.layer.media_type, raw);
+        slot.layer.media_type = crate::store::LAYER.into();
+        slot.layer.digest = served.digest;
+        slot.layer.size = served.size + 1;
+        store.remote(&slot.layer, &server.reference());
+        let root = mounted_root();
+        let area = area(root.path());
+        assert!(index(&store, &slot, &AtomicBool::new(false), Some(&area)).is_err());
+        assert!(!store.has(&slot.layer).unwrap());
+        assert_eq!(fs::read_dir(area.dir.path()).unwrap().count(), 0);
+    }
+
     #[test]
     fn verified_legacy_tars_are_reused_and_stale_ones_removed() {
         let temp = tempfile::tempdir().unwrap();
@@ -1055,9 +1525,11 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::locked_in(temp.path(), false).unwrap();
         let mut slot = publish(&store, &image()[0]);
-        assert!(index(&store, &slot, &AtomicBool::new(true)).is_err());
+        assert!(index(&store, &slot, &AtomicBool::new(true), None).is_err());
         slot.diff = format!("sha256:{}", "0".repeat(64));
-        let error = index(&store, &slot, &AtomicBool::new(false)).err().unwrap();
+        let error = index(&store, &slot, &AtomicBool::new(false), None)
+            .err()
+            .unwrap();
         assert!(error.to_string().contains("diff ID"), "{error}");
     }
 }

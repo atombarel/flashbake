@@ -354,6 +354,61 @@ impl Store {
         }
         Ok(())
     }
+    /// Reuse the connection that resolved a manifest for its layers.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn adopt(
+        &self,
+        reference: &oci_client::Reference,
+        registry: std::sync::Arc<crate::registry_config::Registry>,
+    ) {
+        let slot = std::sync::Arc::new(std::sync::Mutex::new(Some(registry)));
+        self.registries
+            .lock()
+            .unwrap()
+            .insert(reference.whole(), slot);
+    }
+
+    /// Download a missing remote blob while `read` consumes the same bytes.
+    /// The result is returned only once the whole blob matches its digest.
+    /// `None` means that the caller must read the local file instead: the
+    /// blob was already there, `read` failed, or a retry broke the stream.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn stream<T: Send>(
+        &self,
+        desc: &Descriptor,
+        read: impl FnOnce(Box<dyn Read + Send>) -> Result<T> + Send,
+    ) -> Result<Option<T>> {
+        let Some(source) = self.origin(desc).filter(|_| self.is_remote(desc)) else {
+            return Ok(None);
+        };
+        ensure!(
+            !crate::cli::offline(),
+            "remote layer {} unavailable offline",
+            desc.digest
+        );
+        let image = crate::registry::reference(&source)?;
+        let registry = self.registry(&source, &image)?;
+        let mut value = None;
+        self.download(desc, || {
+            std::thread::scope(|scope| {
+                let (share, blocks) = std::sync::mpsc::sync_channel(64);
+                let reader = std::thread::Builder::new().spawn_scoped(scope, move || {
+                    read(Box::new(Blocks {
+                        blocks,
+                        current: io::Cursor::default(),
+                    }))
+                })?;
+                let fetched =
+                    crate::registry::fetch_shared(self, &registry, &image, desc, Some(share));
+                let result = reader.join();
+                fetched?;
+                value = result.ok().and_then(Result::ok);
+                Ok(())
+            })
+        })?;
+        Ok(value)
+    }
+
     /// A blob registered from a registry manifest whose bytes are not local.
     pub fn is_remote(&self, desc: &Descriptor) -> bool {
         self.origin(desc).is_some() && !self.has(desc).unwrap_or(false)
@@ -607,6 +662,29 @@ impl Store {
     }
 }
 
+// The bytes of a download, as they arrive.
+#[cfg(target_os = "linux")]
+struct Blocks {
+    blocks: std::sync::mpsc::Receiver<Vec<u8>>,
+    current: io::Cursor<Vec<u8>>,
+}
+
+#[cfg(target_os = "linux")]
+impl Read for Blocks {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.current.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            match self.blocks.recv() {
+                Ok(block) => self.current = io::Cursor::new(block),
+                Err(_) => return Ok(0),
+            }
+        }
+    }
+}
+
 // Blocks are 512 KiB and independent of the thread count (see gzip.rs), so
 // more workers never change the bytes. Keep one worker per few blocks.
 fn gzip_threads(payload: u64) -> usize {
@@ -682,6 +760,8 @@ pub(crate) mod fixture {
     pub struct Counters {
         pub gets: Mutex<HashMap<String, usize>>,
         active: AtomicUsize,
+        /// Answer this many blob downloads with a retryable error.
+        pub busy: AtomicUsize,
         pub peak: AtomicUsize,
     }
 
@@ -743,7 +823,15 @@ pub(crate) mod fixture {
                             std::thread::sleep(delay);
                             c.active.fetch_sub(1, Ordering::SeqCst);
                         }
+                        let busy = digest.is_some()
+                            && method == "GET"
+                            && c.busy
+                                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                                    n.checked_sub(1)
+                                })
+                                .is_ok();
                         let (status, body) = match body {
+                            _ if busy => ("503 Service Unavailable", Vec::new()),
                             Some(body) => ("200 OK", body),
                             None => ("404 Not Found", Vec::new()),
                         };

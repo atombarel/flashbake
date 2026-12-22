@@ -155,6 +155,55 @@ pub fn fetch(
     Ok(())
 }
 
+/// Like `fetch`, and also hand the bytes to `share` as they arrive. A closed
+/// receiver never interrupts the download. A retry starts the blob again, so
+/// it closes the stream: the reader sees a short blob and rejects it.
+#[cfg(target_os = "linux")]
+pub(crate) fn fetch_shared(
+    store: &Store,
+    registry: &Registry,
+    image: &Reference,
+    desc: &Descriptor,
+    mut share: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+) -> Result<()> {
+    struct Tee {
+        blob: crate::store::BlobWriter,
+        share: Option<std::sync::mpsc::SyncSender<Vec<u8>>>,
+        left: u64,
+    }
+    impl std::io::Write for Tee {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.left = self
+                .left
+                .checked_sub(data.len() as u64)
+                .ok_or_else(|| std::io::Error::other("layer exceeds declared size"))?;
+            self.blob.write_all(data)?;
+            if self
+                .share
+                .as_ref()
+                .is_some_and(|s| s.send(data.to_vec()).is_err())
+            {
+                self.share = None;
+            }
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.blob.flush()
+        }
+    }
+    let d: OciDescriptor = serde_json::from_value(serde_json::to_value(desc)?)?;
+    registry.retry(|| {
+        let mut tee = Tee {
+            blob: store.temp()?,
+            share: share.take(),
+            left: desc.size,
+        };
+        registry.client.pull_blob(image, &d, &mut tee)?;
+        store.finish(tee.blob, &desc.media_type, Some(desc))?;
+        Ok(())
+    })
+}
+
 pub(crate) fn record_source(store: &Store, reference: &Reference, desc: &Descriptor) -> Result<()> {
     let dir = store.root.join("sources").join(hash(reference.registry()));
     fs::create_dir_all(&dir)?;
@@ -291,14 +340,24 @@ pub fn walk(
     Ok(())
 }
 
+/// Unpack base layers while they download.
+#[derive(Clone, Copy)]
+pub struct Prefetch<'a> {
+    pub executor: &'a crate::runtime::Executor,
+    /// Pod mode only: this base takes the job root first.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub first: bool,
+}
+
 fn download(
     store: &Store,
     reference: &Reference,
     platform: &Platform,
-    unpack: Option<&crate::runtime::Executor>,
+    prefetch: Option<Prefetch<'_>>,
     path: &std::path::Path,
 ) -> Result<Image> {
-    let registry = Registry::open(reference)?;
+    let unpack = prefetch.map(|p| p.executor);
+    let registry = Arc::new(Registry::open(reference)?);
     let root = manifest(&registry, reference)?;
     let index = root.0["manifests"].is_array().then(|| root.1.clone());
     let mut selected = None;
@@ -347,6 +406,24 @@ fn download(
             store.remote(d, reference);
         }
     } else {
+        #[cfg(all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        ))]
+        let unpack = if crate::runtime::use_pod() {
+            if let Some(p) = prefetch {
+                store.adopt(reference, registry.clone());
+                for d in &image.layers {
+                    store.remote(d, reference);
+                }
+                // Whatever this leaves out is downloaded below, which also
+                // reports the errors and lets the next mirror take over.
+                crate::rootfs::pod::prefetch(store, &image, p.first);
+            }
+            None
+        } else {
+            unpack
+        };
         let fallback_unpack = AtomicBool::new(false);
         transfer(
             store,
@@ -450,7 +527,7 @@ pub fn base(
     pull: bool,
     offline: bool,
     docker_source: bool,
-    prefetch: Option<&crate::runtime::Executor>,
+    prefetch: Option<Prefetch<'_>>,
 ) -> Result<Image> {
     if name == "scratch" {
         return Ok(Image::empty(platform));
@@ -494,7 +571,13 @@ pub fn base(
         None
     };
     let docker = if docker_source && !pull {
-        from_docker(store, &reference, platform, cached.as_ref(), prefetch)?
+        from_docker(
+            store,
+            &reference,
+            platform,
+            cached.as_ref(),
+            prefetch.map(|p| p.executor),
+        )?
     } else {
         DockerBase::Missing
     };

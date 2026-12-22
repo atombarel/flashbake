@@ -229,9 +229,9 @@ fn new_store() -> (tempfile::TempDir, Store) {
 #[test]
 fn check_space_compares_the_expanded_estimate_with_free_space() {
     let (_dir, store) = new_store();
-    check_space(&store, &[]).unwrap();
+    check_space(&store, &[], 0).unwrap();
     let small = store.put(LAYER, b"small").unwrap();
-    check_space(&store, &[small]).unwrap();
+    check_space(&store, &[small], 0).unwrap();
     let huge = Descriptor {
         media_type: LAYER.into(),
         digest: format!("sha256:{}", "0".repeat(64)),
@@ -240,9 +240,22 @@ fn check_space_compares_the_expanded_estimate_with_free_space() {
     };
     // Two huge layers saturate instead of wrapping around to a small sum.
     assert_err(
-        check_space(&store, &[huge.clone(), huge]),
+        check_space(&store, &[huge.clone(), huge], 0),
         &format!("insufficient pod storage: estimated {} bytes", u64::MAX),
     );
+}
+
+#[test]
+fn check_space_counts_staged_bytes_as_available() {
+    let (_dir, store) = new_store();
+    let layer = Descriptor {
+        media_type: LAYER.into(),
+        digest: format!("sha256:{}", "0".repeat(64)),
+        size: u64::MAX / 4,
+        extra: Default::default(),
+    };
+    assert!(check_space(&store, std::slice::from_ref(&layer), 0).is_err());
+    check_space(&store, std::slice::from_ref(&layer), layer.size).unwrap();
 }
 
 #[test]
@@ -260,7 +273,7 @@ fn check_space_reads_the_gzip_size_trailer() {
         extra: Default::default(),
     };
     assert_err(
-        check_space(&store, &[plain, gzip]),
+        check_space(&store, &[plain, gzip], 0),
         &format!("estimated {} bytes", u64::MAX / 4 + u64::from(u32::MAX)),
     );
 }

@@ -285,7 +285,10 @@ fn dispatch(mut args: Vec<String>) -> Result<()> {
                     !cli::offline(),
                     cli::offline(),
                     false,
-                    unpack.then_some(&executor),
+                    unpack.then_some(registry::Prefetch {
+                        executor: &executor,
+                        first: false,
+                    }),
                 )?;
                 #[cfg(target_os = "linux")]
                 if unpack {
