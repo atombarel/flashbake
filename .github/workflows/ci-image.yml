@@ -1,23 +1,24 @@
 name: CI pod image
 
+# A pushed version tag runs CI, builds and tests the artifacts, attaches them
+# to a draft release, then publishes it. A release is never public without its
+# files. A manual run does the same work but publishes nothing.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  build:
-    strategy:
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
-    runs-on: ${{ matrix.runner }}
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.metadata.outputs.version }}
     steps:
@@ -26,16 +27,43 @@ jobs:
           persist-credentials: false
       - name: Validate release version
         id: metadata
-        env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]
-          if [[ "$GITHUB_EVENT_NAME" == release && "$RELEASE_TAG" != "v$version" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
             echo "::error::Expected release tag v$version"
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # Fail early. The release job checks again before it uploads.
+      - name: Refuse a tag that is already released
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api --silent "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME"; then
+            echo "::error::$GITHUB_REF_NAME is already published. If it has no files, run 'gh release edit $GITHUB_REF_NAME --draft', then rerun this workflow."
+            exit 1
+          fi
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Build static executable
         run: |
           sudo apt-get update
@@ -47,7 +75,7 @@ jobs:
           cp "target/$target/release/flashbake" target/pod-image/
       - name: Build the CI image with Flashbake and smoke-test it
         env:
-          VERSION: ${{ steps.metadata.outputs.version }}
+          VERSION: ${{ needs.check.outputs.version }}
           ARCH: ${{ matrix.arch }}
         run: |
           image="localhost/flashbake:ci-$ARCH"
@@ -75,12 +103,12 @@ jobs:
           retention-days: 1
 
   assemble:
-    needs: build
+    needs: [check, ci, build]
     runs-on: ubuntu-24.04
     permissions:
       packages: write
     env:
-      VERSION: ${{ needs.build.outputs.version }}
+      VERSION: ${{ needs.check.outputs.version }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -96,7 +124,7 @@ jobs:
           podman manifest inspect localhost/flashbake-ci | jq -e \
             '([.manifests[].platform | .os + "/" + .architecture] | sort) == ["linux/amd64","linux/arm64"]'
       - name: Publish versioned image to GHCR
-        if: github.event_name == 'release'
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -105,8 +133,9 @@ jobs:
           podman manifest push --all --digestfile digest localhost/flashbake-ci "docker://$image"
           echo "Published \`$image@$(cat digest)\`" >> "$GITHUB_STEP_SUMMARY"
 
-  binaries:
-    needs: build
+  # Last, so the release appears once its image and files are ready.
+  release:
+    needs: [check, assemble]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -121,11 +150,24 @@ jobs:
           path: dist
       - name: Package installer and checksums
         env:
-          VERSION: ${{ needs.build.outputs.version }}
+          VERSION: ${{ needs.check.outputs.version }}
         run: ci/package-cli.sh "$VERSION" dist
-      - name: Attach executables to the release
-        if: github.event_name == 'release'
+      - name: Attach the files to a draft, then publish it
+        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" dist/flashbake-* dist/SHA256SUMS dist/install.sh
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          draft=$(gh release list --limit 100 --json tagName,isDraft \
+            --jq '.[] | select(.tagName == env.TAG) | .isDraft')
+          case "$draft" in
+            true) ;; # Prepared by hand: keep its title and notes.
+            '') gh release create "$TAG" --draft --verify-tag --title "Flashbake $TAG" --generate-notes ;;
+            *) echo "::error::$TAG is already published or has several drafts"; exit 1 ;;
+          esac
+          # A rerun can find files from an earlier attempt in the draft.
+          gh release upload "$TAG" --clobber dist/flashbake-* dist/SHA256SUMS dist/install.sh
+          prerelease=false
+          if [[ "$VERSION" == *-* ]]; then prerelease=true; fi
+          gh release edit "$TAG" --draft=false --prerelease="$prerelease"

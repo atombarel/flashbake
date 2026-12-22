@@ -2,17 +2,21 @@ name: CI
 
 # Every push runs CI. A pull request from a branch of this repository is
 # already tested by its push, so only pull requests from forks run here.
+# ci-image.yml calls this workflow to test a tag before it is released.
 on:
   push:
     branches: ['**']
   pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# In a call, `github.workflow` is the caller, so a release run and a push run
+# never cancel each other.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 env:

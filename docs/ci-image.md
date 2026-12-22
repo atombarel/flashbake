@@ -2,7 +2,7 @@
 
 The [CI pod image workflow](../.github/workflows/ci-image.yml) targets
 `ghcr.io/atombarel/flashbake:<version>-ci` for Linux amd64 and arm64.
-For example, publishing GitHub release `v0.1.3` would produce
+For example, pushing the tag `v0.1.3` would produce
 `ghcr.io/atombarel/flashbake:0.1.3-ci`. Check the successful workflow
 summary for the actual reference and pin its multi-platform digest in
 `FLASHBAKE_CI_IMAGE` in the [GitLab example](../ci/gitlab-ci.yml).
@@ -39,10 +39,10 @@ assembles the two original Flashbake archives for publication.
 
 ## Verify before release
 
-Run **CI pod image** manually in Actions to build both native images,
+Run **CI pod image** manually in Actions to run CI, build both native images,
 run the offline smoke test on each and inspect the combined manifest.
-Manual runs skip registry login and push. The runners need access to the
-Ubuntu arm64 and amd64 hosted runner pools.
+Manual runs skip the registry push and the GitHub release. The runners need
+access to the Ubuntu arm64 and amd64 hosted runner pools.
 
 For a local check on native Linux with Docker, Rust, musl-tools and CMake,
 run from the repository root in Bash or Zsh.
@@ -65,10 +65,25 @@ It runs without network, host mounts or elevated container privileges.
 
 ## Release
 
-Publish a GitHub release whose tag is `v` followed by the exact Cargo
-package version. A tag push alone does nothing. Prerelease suffixes must
-also match. The workflow loads the two tested archives, checks the platform
-list, and pushes one versioned manifest using the repository token with
+Push a tag that is `v` followed by the exact Cargo package version, including
+any prerelease suffix. To write the release notes yourself, save them as a
+draft first. Do not publish it: the workflow does.
+
+```sh
+gh release create v0.1.4 --draft --title "Flashbake v0.1.4" --notes-file notes.md
+git tag v0.1.4
+git push origin v0.1.4
+```
+
+Without a draft, the workflow creates one with generated notes. It runs CI on
+the tagged commit while it builds and tests the artifacts. If everything
+passes, it pushes the image, attaches the binaries, packages, installer and
+checksums to the draft, then publishes it. If a job fails, nothing after it
+runs and the release stays a draft. For a transient failure, rerun the failed
+jobs within a day, before the build artifacts expire.
+
+The workflow loads the two tested archives, checks the platform list, and
+pushes one versioned manifest using the repository token with
 `packages: write`. It creates no rolling tags. For an existing GHCR package,
 grant the repository write access. After the first publication, verify
 package visibility before configuring anonymous pulls.
