@@ -3,11 +3,11 @@ FROM alpine:3.22 AS tools
 RUN apk add --no-cache bash gcc make musl-dev ca-certificates curl linux-headers
 WORKDIR /src
 RUN curl --retry 3 -fsSL https://deb.debian.org/debian/pool/main/m/mksh/mksh_59c.orig.tar.gz -o mksh.tar.gz && \
-    curl --retry 3 -fsSL https://landley.net/toybox/downloads/toybox-0.8.12.tar.gz -o toybox.tar.gz && \
+    curl --retry 3 -fsSL https://github.com/landley/toybox/archive/refs/tags/0.8.12.tar.gz -o toybox.tar.gz && \
     mkdir -p /payload/licenses && \
     curl --retry 3 -fsSL https://deb.debian.org/debian/pool/main/m/musl/musl_1.2.5.orig.tar.gz -o musl.tar.gz && \
     echo '77ae1665a337f1c48c61d6b961db3e52119b38e58884d1c89684af31f87bc506  mksh.tar.gz' | sha256sum -c - && \
-    echo 'ad88a921133ae2231d9f2df875ec0bd42af4429145caea7d7db9e02208a6fd2e  toybox.tar.gz' | sha256sum -c - && \
+    echo '3c529d93923dde67d048e7bcbd5d1bc0dd1ad09362269e2415f5f2eaab349b5b  toybox.tar.gz' | sha256sum -c - && \
     echo 'a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4  musl.tar.gz' | sha256sum -c - && \
     tar xOzf musl.tar.gz musl-1.2.5/COPYRIGHT > /payload/licenses/musl && tar xzf mksh.tar.gz && tar xzf toybox.tar.gz
 RUN mkdir -p /payload/bin && cd mksh && \
